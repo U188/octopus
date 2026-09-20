@@ -97,7 +97,6 @@ func syncManagementPlatform(ctx context.Context, siteRecord *model.Site, account
 		groups = nil
 	}
 	tokens = constrainTokensToAvailableGroups(tokens, groups)
-	tokens = addAccountAPIKeyForMissingGroups(tokens, groups, account.APIKey)
 	if len(tokens) == 0 && strings.TrimSpace(account.APIKey) != "" {
 		tokens = append(tokens, model.SiteToken{Name: "default", Token: strings.TrimSpace(account.APIKey), GroupKey: model.SiteDefaultGroupKey, GroupName: model.SiteDefaultGroupName, Enabled: true, Source: "fallback", IsDefault: true})
 	}
@@ -232,7 +231,6 @@ func syncSub2APIWithAccessToken(ctx context.Context, siteRecord *model.Site, acc
 		groups = nil
 	}
 	tokens = constrainTokensToAvailableGroups(tokens, groups)
-	tokens = addAccountAPIKeyForMissingGroups(tokens, groups, account.APIKey)
 	groups = mergeSiteGroups(groups, tokens)
 	siteModels, tokenGroupResults := syncSiteModelsByGroup(
 		ctx,
@@ -280,10 +278,6 @@ func completeMaskedTokensFromAccountAPIKey(tokens []model.SiteToken, apiKey stri
 		out[i].ValueStatus = model.SiteTokenValueStatusReady
 	}
 	return out
-}
-
-func addAccountAPIKeyForMissingGroups(tokens []model.SiteToken, groups []model.SiteUserGroup, apiKey string) []model.SiteToken {
-	return tokens
 }
 
 func constrainTokensToAvailableGroups(tokens []model.SiteToken, groups []model.SiteUserGroup) []model.SiteToken {

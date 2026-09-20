@@ -1352,20 +1352,23 @@ func (ra *relayAttempt) handleStreamResponsePassthroughV2(ctx context.Context, r
 	return err
 }
 
-// collectPassthroughMetrics parses raw SSE stream for metrics aggregation without mutating response.
-func (ra *relayAttempt) collectPassthroughMetrics(ctx context.Context, rawStream []byte) {
+// replayPassthroughMetrics 在不改动响应体的前提下重放缓存的原始 SSE 流以聚合指标（用量/成本等）。
+// 优先走 stream event adapter；不支持时回退到传统 stream transformer。
+// logPrefix 仅用于区分不同协议路径的调试日志。
+// 这是所有 passthrough 指标收集的唯一实现，避免此前 OpenAI/Anthropic 各写一份导致逻辑漂移。
+func (ra *relayAttempt) replayPassthroughMetrics(ctx context.Context, rawStream []byte, logPrefix string) {
 	if len(rawStream) == 0 {
 		return
 	}
 
-	// Try stream event adapter first (preferred)
+	// 优先：stream event adapter（保真度更高）。
 	outEventAdapter, outOk := ra.outAdapter.(model.OutboundStreamEventTransformer)
 	inEventAdapter, inOk := ra.inAdapter.(model.InboundStreamEventTransformer)
 	if outOk && inOk {
 		readCfg := &sse.ReadConfig{MaxEventSize: maxSSEEventSize}
 		for ev, err := range sse.Read(bytes.NewReader(rawStream), readCfg) {
 			if err != nil {
-				log.Debugf("passthrough metrics parse skipped: %v", err)
+				log.Debugf("%s metrics parse skipped: %v", logPrefix, err)
 				return
 			}
 			if events, terr := outEventAdapter.TransformStreamEvent(ctx, []byte(ev.Data)); terr == nil && len(events) > 0 {
@@ -1375,17 +1378,22 @@ func (ra *relayAttempt) collectPassthroughMetrics(ctx context.Context, rawStream
 		return
 	}
 
-	// Fallback to traditional stream transformer
+	// 回退：传统 stream transformer。
 	readCfg := &sse.ReadConfig{MaxEventSize: maxSSEEventSize}
 	for ev, err := range sse.Read(bytes.NewReader(rawStream), readCfg) {
 		if err != nil {
-			log.Debugf("passthrough metrics parse skipped: %v", err)
+			log.Debugf("%s metrics parse skipped: %v", logPrefix, err)
 			return
 		}
 		if chunk, terr := ra.outAdapter.TransformStream(ctx, []byte(ev.Data)); terr == nil && chunk != nil {
 			_, _ = ra.inAdapter.TransformStream(ctx, chunk)
 		}
 	}
+}
+
+// collectPassthroughMetrics parses raw SSE stream for metrics aggregation without mutating response.
+func (ra *relayAttempt) collectPassthroughMetrics(ctx context.Context, rawStream []byte) {
+	ra.replayPassthroughMetrics(ctx, rawStream, "passthrough")
 }
 
 // transformStreamData 转换流式数据
@@ -1514,34 +1522,7 @@ func (ra *relayAttempt) collectResponse() {
 }
 
 func (ra *relayAttempt) collectOpenAIResponsesPassthroughMetrics(ctx context.Context, rawStream []byte) {
-	if len(rawStream) == 0 {
-		return
-	}
-	outEventAdapter, outOk := ra.outAdapter.(model.OutboundStreamEventTransformer)
-	inEventAdapter, inOk := ra.inAdapter.(model.InboundStreamEventTransformer)
-	if outOk && inOk {
-		readCfg := &sse.ReadConfig{MaxEventSize: maxSSEEventSize}
-		for ev, err := range sse.Read(bytes.NewReader(rawStream), readCfg) {
-			if err != nil {
-				log.Debugf("openai responses passthrough metrics parse skipped: %v", err)
-				return
-			}
-			if events, terr := outEventAdapter.TransformStreamEvent(ctx, []byte(ev.Data)); terr == nil && len(events) > 0 {
-				_, _ = inEventAdapter.TransformStreamEvents(ctx, events)
-			}
-		}
-		return
-	}
-	readCfg := &sse.ReadConfig{MaxEventSize: maxSSEEventSize}
-	for ev, err := range sse.Read(bytes.NewReader(rawStream), readCfg) {
-		if err != nil {
-			log.Debugf("openai responses passthrough metrics parse skipped: %v", err)
-			return
-		}
-		if internalStream, terr := ra.outAdapter.TransformStream(ctx, []byte(ev.Data)); terr == nil && internalStream != nil {
-			_, _ = ra.inAdapter.TransformStream(ctx, internalStream)
-		}
-	}
+	ra.replayPassthroughMetrics(ctx, rawStream, "openai responses passthrough")
 }
 
 // responsesPassthroughTerminalEvents / anthropicPassthroughTerminalEvents 定义各协议
@@ -1591,32 +1572,5 @@ func streamReachedTerminalEvent(rawStream []byte, terminalTypes map[string]struc
 // 留作显式出口，避免 passthrough 失败时的递归。
 
 func (ra *relayAttempt) collectAnthropicPassthroughMetrics(ctx context.Context, rawStream []byte) {
-	if len(rawStream) == 0 {
-		return
-	}
-	outEventAdapter, outOk := ra.outAdapter.(model.OutboundStreamEventTransformer)
-	inEventAdapter, inOk := ra.inAdapter.(model.InboundStreamEventTransformer)
-	if outOk && inOk {
-		readCfg := &sse.ReadConfig{MaxEventSize: maxSSEEventSize}
-		for ev, err := range sse.Read(bytes.NewReader(rawStream), readCfg) {
-			if err != nil {
-				log.Debugf("anthropic passthrough metrics parse skipped: %v", err)
-				return
-			}
-			if events, terr := outEventAdapter.TransformStreamEvent(ctx, []byte(ev.Data)); terr == nil && len(events) > 0 {
-				_, _ = inEventAdapter.TransformStreamEvents(ctx, events)
-			}
-		}
-		return
-	}
-	readCfg := &sse.ReadConfig{MaxEventSize: maxSSEEventSize}
-	for ev, err := range sse.Read(bytes.NewReader(rawStream), readCfg) {
-		if err != nil {
-			log.Debugf("anthropic passthrough metrics parse skipped: %v", err)
-			return
-		}
-		if internalStream, terr := ra.outAdapter.TransformStream(ctx, []byte(ev.Data)); terr == nil && internalStream != nil {
-			_, _ = ra.inAdapter.TransformStream(ctx, internalStream)
-		}
-	}
+	ra.replayPassthroughMetrics(ctx, rawStream, "anthropic passthrough")
 }

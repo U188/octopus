@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/U188/octopus/internal/apperror"
 	"github.com/U188/octopus/internal/op"
 	"github.com/U188/octopus/internal/server/middleware"
 	"github.com/U188/octopus/internal/server/resp"
@@ -48,7 +49,7 @@ func getStatsToday(c *gin.Context) {
 func getStatsDaily(c *gin.Context) {
 	statsDaily, err := op.StatsGetDaily(c.Request.Context())
 	if err != nil {
-		resp.Error(c, http.StatusInternalServerError, err.Error())
+		resp.ErrorWithAppError(c, http.StatusInternalServerError, apperror.InternalError(err))
 		return
 	}
 	resp.Success(c, statsDaily)
@@ -74,7 +75,7 @@ func getStatsChannel24h(c *gin.Context) {
 	}
 	stats, err := op.StatsChannel24hGet(c.Request.Context(), channelID, time.Now())
 	if err != nil {
-		resp.Error(c, http.StatusInternalServerError, err.Error())
+		resp.ErrorWithAppError(c, http.StatusInternalServerError, apperror.InternalError(err))
 		return
 	}
 	resp.Success(c, stats)

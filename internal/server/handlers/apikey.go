@@ -89,7 +89,7 @@ func createAPIKey(c *gin.Context) {
 		recordAuditFailure(c, "apikey.create", map[string]any{
 			"name": req.Name,
 		}, err)
-		resp.Error(c, http.StatusInternalServerError, err.Error())
+		resp.ErrorWithAppError(c, http.StatusInternalServerError, apperror.InternalError(err))
 		return
 	}
 	recordAuditSuccess(c, "apikey.create", map[string]any{
@@ -102,7 +102,7 @@ func createAPIKey(c *gin.Context) {
 func listAPIKey(c *gin.Context) {
 	apiKeys, err := op.APIKeyList(c.Request.Context())
 	if err != nil {
-		resp.Error(c, http.StatusInternalServerError, err.Error())
+		resp.ErrorWithAppError(c, http.StatusInternalServerError, apperror.InternalError(err))
 		return
 	}
 	resp.Success(c, apiKeys)
@@ -132,7 +132,7 @@ func updateAPIKey(c *gin.Context) {
 			"id":   req.ID,
 			"name": req.Name,
 		}, err)
-		resp.Error(c, http.StatusInternalServerError, err.Error())
+		resp.ErrorWithAppError(c, http.StatusInternalServerError, apperror.InternalError(err))
 		return
 	}
 	recordAuditSuccess(c, "apikey.update", map[string]any{
@@ -169,7 +169,7 @@ func deleteAPIKey(c *gin.Context) {
 		recordAuditFailure(c, "apikey.delete", map[string]any{
 			"id": idNum,
 		}, err)
-		resp.Error(c, http.StatusInternalServerError, err.Error())
+		resp.ErrorWithAppError(c, http.StatusInternalServerError, apperror.InternalError(err))
 		return
 	}
 	recordAuditSuccess(c, "apikey.delete", map[string]any{
@@ -183,12 +183,12 @@ func getStatsAPIKeyById(c *gin.Context) {
 	stats := op.StatsAPIKeyGet(id)
 	info, err := op.APIKeyGet(id, c.Request.Context())
 	if err != nil {
-		resp.Error(c, http.StatusInternalServerError, err.Error())
+		resp.ErrorWithAppError(c, http.StatusInternalServerError, apperror.InternalError(err))
 		return
 	}
 	models, err := op.GroupListModel(c.Request.Context())
 	if err != nil {
-		resp.Error(c, http.StatusInternalServerError, err.Error())
+		resp.ErrorWithAppError(c, http.StatusInternalServerError, apperror.InternalError(err))
 		return
 	}
 	var modelsString string

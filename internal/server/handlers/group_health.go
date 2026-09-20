@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strconv"
 
+	"github.com/U188/octopus/internal/apperror"
 	"github.com/U188/octopus/internal/grouphealth"
 	"github.com/U188/octopus/internal/model"
 	"github.com/U188/octopus/internal/op"
@@ -48,7 +49,7 @@ func init() {
 func ensureGroupHealthEnabled(c *gin.Context) bool {
 	enabled, err := op.SettingGetBool(model.SettingKeyGroupHealthEnabled)
 	if err != nil {
-		resp.Error(c, http.StatusInternalServerError, err.Error())
+		resp.ErrorWithAppError(c, http.StatusInternalServerError, apperror.InternalError(err))
 		return false
 	}
 	if !enabled {
@@ -64,7 +65,7 @@ func listGroupHealth(c *gin.Context) {
 	}
 	views, err := defaultGroupHealthService.ListGroupHealthViews(c.Request.Context())
 	if err != nil {
-		resp.Error(c, http.StatusInternalServerError, err.Error())
+		resp.ErrorWithAppError(c, http.StatusInternalServerError, apperror.InternalError(err))
 		return
 	}
 	resp.Success(c, views)
@@ -81,7 +82,7 @@ func getGroupHealth(c *gin.Context) {
 	}
 	view, err := defaultGroupHealthService.GetGroupHealthViewByID(c.Request.Context(), groupID)
 	if err != nil {
-		resp.Error(c, http.StatusInternalServerError, err.Error())
+		resp.ErrorWithAppError(c, http.StatusInternalServerError, apperror.InternalError(err))
 		return
 	}
 	resp.Success(c, view)
@@ -135,7 +136,7 @@ func runGroupHealth(c *gin.Context) {
 		recordAuditFailure(c, "group_health.run", map[string]any{
 			"group_id": groupID,
 		}, err)
-		resp.Error(c, http.StatusInternalServerError, err.Error())
+		resp.ErrorWithAppError(c, http.StatusInternalServerError, apperror.InternalError(err))
 		return
 	}
 

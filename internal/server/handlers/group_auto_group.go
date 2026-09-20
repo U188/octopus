@@ -3,6 +3,7 @@ package handlers
 import (
 	"net/http"
 
+	"github.com/U188/octopus/internal/apperror"
 	"github.com/U188/octopus/internal/model"
 	"github.com/U188/octopus/internal/op"
 	"github.com/U188/octopus/internal/server/middleware"
@@ -23,7 +24,7 @@ func init() {
 func getGroupAutoGroupConfig(c *gin.Context) {
 	config, err := op.GroupAutoGroupConfigGet(c.Request.Context())
 	if err != nil {
-		resp.Error(c, http.StatusInternalServerError, err.Error())
+		resp.ErrorWithAppError(c, http.StatusInternalServerError, apperror.InternalError(err))
 		return
 	}
 	resp.Success(c, config)

@@ -32,9 +32,19 @@ const (
 
 var ErrInvalidSystemPromptConfig = errors.New("invalid system prompt config")
 
-var conversationRewriteRuleScopes = map[string]struct{}{
-	"content":           {},
-	"reasoning_content": {},
+// conversationRewriteScopeExpansion 把规则行里 [ ] 内写的作用域，展开成引擎内部使用的字段作用域。
+// 引擎内部作用域固定为 user / assistant / reasoning_content 三种；这里额外接受两个「旧写法」以保证
+// 历史规则不改一行也能继续生效：
+//   - content           = 旧写法，等价于同时作用于 user 和 assistant（历史上二者不区分）
+//   - reasoning_content = 旧写法，等价于 reasoning
+//
+// 前端勾选框产生的新写法为 user / assistant / reasoning，可用逗号组合，如 [user,assistant]。
+var conversationRewriteScopeExpansion = map[string][]string{
+	"content":           {"user", "assistant"},
+	"user":              {"user"},
+	"assistant":         {"assistant"},
+	"reasoning":         {"reasoning_content"},
+	"reasoning_content": {"reasoning_content"},
 }
 
 func ValidateSystemPromptConfig(mode SystemPromptMode, prompt string) error {
@@ -122,9 +132,22 @@ func ParseConversationRewriteRuleLine(line string) (string, string, string, erro
 	if end <= 1 {
 		return "", "", "", fmt.Errorf("conversation rewrite rule scope is invalid")
 	}
-	scope := strings.TrimSpace(line[1:end])
-	if _, ok := conversationRewriteRuleScopes[scope]; !ok {
-		return "", "", "", fmt.Errorf("unsupported conversation rewrite rule scope %q", scope)
+	rawScopes := strings.Split(line[1:end], ",")
+	if len(rawScopes) == 0 {
+		return "", "", "", fmt.Errorf("conversation rewrite rule scope is required")
+	}
+	seen := make(map[string]struct{}, len(rawScopes))
+	scopes := make([]string, 0, len(rawScopes))
+	for _, rawScope := range rawScopes {
+		scope := strings.TrimSpace(rawScope)
+		if _, ok := conversationRewriteScopeExpansion[scope]; !ok {
+			return "", "", "", fmt.Errorf("unsupported conversation rewrite rule scope %q", scope)
+		}
+		if _, ok := seen[scope]; ok {
+			continue
+		}
+		seen[scope] = struct{}{}
+		scopes = append(scopes, scope)
 	}
 	match, replacement, hasReplacement := strings.Cut(strings.TrimSpace(line[end+1:]), "=>")
 	match = strings.TrimSpace(match)
@@ -134,7 +157,24 @@ func ParseConversationRewriteRuleLine(line string) (string, string, string, erro
 	if !hasReplacement {
 		replacement = ""
 	}
-	return scope, match, strings.TrimSpace(replacement), nil
+	return strings.Join(scopes, ","), match, strings.TrimSpace(replacement), nil
+}
+
+// ExpandConversationRewriteScopes 返回一条规则实际影响的内部字段范围。
+// 旧的 content 规则会同时作用于 user 和 assistant，保证升级后行为不变。
+func ExpandConversationRewriteScopes(scope string) []string {
+	result := make([]string, 0)
+	seen := make(map[string]struct{})
+	for _, item := range strings.Split(scope, ",") {
+		for _, expanded := range conversationRewriteScopeExpansion[strings.TrimSpace(item)] {
+			if _, ok := seen[expanded]; ok {
+				continue
+			}
+			seen[expanded] = struct{}{}
+			result = append(result, expanded)
+		}
+	}
+	return result
 }
 
 type Group struct {

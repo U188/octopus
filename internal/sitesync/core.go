@@ -43,10 +43,16 @@ func SyncAccount(ctx context.Context, accountID int) (*model.SiteSyncResult, err
 		message := sanitizeSiteStatusMessage(syncErr)
 		updateErr := updateAccountSyncState(ctx, account.ID, model.SiteExecutionStatusFailed, message, "")
 		if updateErr != nil {
-			log.Warnf("failed to update site account sync state (account=%d): %v", account.ID, updateErr)
+			// 状态标记本身失败必须以 error 级别暴露：否则账号 last_sync_status 可能长期停留在
+			// 过期的 success，运维和用户都看不到真实的同步失败。
+			log.Errorw("sitesync.sync.mark_failed_state_error",
+				"account", account.ID, "site", siteRecord.ID,
+				"sync_message", message, "error", updateErr.Error())
 		}
 		if staleErr := MarkAccountProjectionStale(ctx, account.ID, message); staleErr != nil {
-			log.Warnf("failed to mark site account projection stale (account=%d): %v", account.ID, staleErr)
+			log.Errorw("sitesync.sync.mark_projection_stale_error",
+				"account", account.ID, "site", siteRecord.ID,
+				"sync_message", message, "error", staleErr.Error())
 		}
 		return nil, sanitizeSiteError(syncErr)
 	}

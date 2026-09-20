@@ -15,6 +15,7 @@ const (
 	CodeCommonDuplicateResource = "common.duplicate_resource"
 	CodeCommonDatabaseError     = "common.database_error"
 	CodeCommonInternalError     = "common.internal_error"
+	CodeCommonConflict          = "common.conflict"
 
 	CodeAuthUnauthorized                = "auth.unauthorized"
 	CodeAuthForbidden                   = "auth.forbidden"
@@ -170,4 +171,46 @@ func InvalidParam(message string) *Error {
 		message = "Invalid parameter"
 	}
 	return New(CodeCommonInvalidParam, message).WithStatus(http.StatusBadRequest)
+}
+
+func BadRequest(message string) *Error {
+	if message == "" {
+		message = "Bad request"
+	}
+	return New(CodeCommonBadRequest, message).WithStatus(http.StatusBadRequest)
+}
+
+func NotFound(message string) *Error {
+	if message == "" {
+		message = "Resource not found"
+	}
+	return New(CodeCommonNotFound, message).WithStatus(http.StatusNotFound)
+}
+
+func Conflict(message string) *Error {
+	if message == "" {
+		message = "Conflict"
+	}
+	return New(CodeCommonConflict, message).WithStatus(http.StatusConflict)
+}
+
+// InternalError 包装一个内部错误：对客户端只暴露稳定 code 与通用文案，
+// 原始 err 仅通过 Unwrap 供服务端日志使用，不会出现在响应 message 中。
+func InternalError(err error) *Error {
+	return &Error{
+		Code:    CodeCommonInternalError,
+		Message: "Internal server error",
+		Status:  http.StatusInternalServerError,
+		Err:     err,
+	}
+}
+
+// DatabaseError 与 InternalError 类似，但用于持久层错误，便于前端区分 code。
+func DatabaseError(err error) *Error {
+	return &Error{
+		Code:    CodeCommonDatabaseError,
+		Message: "Database error",
+		Status:  http.StatusInternalServerError,
+		Err:     err,
+	}
 }

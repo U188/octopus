@@ -10,6 +10,7 @@ import (
 
 	dbmodel "github.com/U188/octopus/internal/model"
 	"github.com/U188/octopus/internal/transformer/outbound"
+	"github.com/U188/octopus/internal/utils/log"
 )
 
 func (ra *relayAttempt) finalizeOutboundRequest(req *http.Request) error {
@@ -88,7 +89,6 @@ func (ra *relayAttempt) prepareDegradedBody(body []byte) ([]byte, error) {
 func (ra *relayAttempt) conversationRewriteEnabled() bool {
 	return ra != nil && ra.channel != nil && ra.channel.Type != outbound.OutboundTypeOpenAIEmbedding && strings.TrimSpace(ra.conversationRewriteRules) != ""
 }
-
 func (ra *relayAttempt) rewriteConfiguredOutboundPayload(body []byte, includeConversation bool) ([]byte, bool, error) {
 	conversationRules := ""
 	rewriteTopLevelInput := false
@@ -96,7 +96,15 @@ func (ra *relayAttempt) rewriteConfiguredOutboundPayload(body []byte, includeCon
 		conversationRules = ra.conversationRewriteRules
 		rewriteTopLevelInput = ra.channel.Type == outbound.OutboundTypeOpenAIResponse || ra.channel.Type == outbound.OutboundTypeVolcengine
 	}
-	return rewriteOutboundPayload(body, ra.systemPromptSanitizeFingerprints, ra.systemPromptFingerprintRules, conversationRules, rewriteTopLevelInput)
+	out, changed, report, err := rewriteOutboundPayloadWithReport(body, ra.systemPromptSanitizeFingerprints, ra.systemPromptFingerprintRules, conversationRules, rewriteTopLevelInput)
+	if err == nil && (report.RuleHits > 0 || report.BuiltinHits > 0) {
+		log.Debugw("relay.outbound_rewrite.applied",
+			"rule_hits", report.RuleHits,
+			"replacement_hits", report.ReplacementHits,
+			"builtin_fingerprint_hits", report.BuiltinHits,
+		)
+	}
+	return out, changed, err
 }
 
 func (ra *relayAttempt) shouldRetryBlockedSystemPrompt(status int, code, message string) bool {

@@ -302,6 +302,25 @@ func ChannelKeySaveDB(ctx context.Context) error {
 	return nil
 }
 
+// ChannelKeySaveDBTask 周期性地把运行时更新过的 ChannelKey 缓存写回数据库。
+// ChannelKeyUpdate/ChannelKeyAddUsage 是内存优先的 write-behind 缓存，若仅依赖关机钩子
+// SaveCache 落库，一旦进程非正常退出（SIGKILL/OOM/断电）会丢失自上次落库以来的全部
+// key 用量与状态码。本任务把丢失窗口从「两次备份/重启间隔」压到任务间隔级别。
+// 失败仅告警，ChannelKeySaveDB 内部会在出错时把脏集回滚，等待下一轮重试。
+func ChannelKeySaveDBTask() {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	log.Debugf("channel key save db task started")
+	startTime := time.Now()
+	defer func() {
+		log.Debugf("channel key save db task finished, save time: %s", time.Since(startTime))
+	}()
+	if err := ChannelKeySaveDB(ctx); err != nil {
+		log.Errorf("channel key save db error: %v", err)
+		return
+	}
+}
+
 func ChannelUpdate(req *model.ChannelUpdateRequest, ctx context.Context) (*model.Channel, error) {
 	existingChannel, ok := channelCache.Get(req.ID)
 	if !ok {

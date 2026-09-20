@@ -50,7 +50,7 @@ func listSiteChannel(c *gin.Context) {
 	}
 	data, err := op.SiteChannelListWithOptions(c.Request.Context(), op.SiteChannelListOptions{IncludeHistory: includeHistory})
 	if err != nil {
-		resp.Error(c, http.StatusInternalServerError, err.Error())
+		resp.ErrorWithAppError(c, http.StatusInternalServerError, apperror.InternalError(err))
 		return
 	}
 	resp.Success(c, data)
@@ -64,7 +64,7 @@ func getSiteChannel(c *gin.Context) {
 	}
 	data, err := op.SiteChannelGet(siteID, c.Request.Context())
 	if err != nil {
-		resp.Error(c, http.StatusInternalServerError, err.Error())
+		resp.ErrorWithAppError(c, http.StatusInternalServerError, apperror.InternalError(err))
 		return
 	}
 	resp.Success(c, data)
@@ -77,7 +77,7 @@ func getSiteChannelAccount(c *gin.Context) {
 	}
 	data, err := op.SiteChannelAccountGet(siteID, accountID, c.Request.Context())
 	if err != nil {
-		resp.Error(c, http.StatusInternalServerError, err.Error())
+		resp.ErrorWithAppError(c, http.StatusInternalServerError, apperror.InternalError(err))
 		return
 	}
 	resp.Success(c, data)
@@ -90,7 +90,7 @@ func getSiteChannelModelHistory(c *gin.Context) {
 	}
 	data, err := op.SiteChannelModelHistory(siteID, accountID, c.Request.Context())
 	if err != nil {
-		resp.Error(c, http.StatusInternalServerError, err.Error())
+		resp.ErrorWithAppError(c, http.StatusInternalServerError, apperror.InternalError(err))
 		return
 	}
 	resp.Success(c, data)
@@ -118,7 +118,7 @@ func createSiteChannelKey(c *gin.Context) {
 	}
 	data, err := op.SiteChannelAccountGet(siteID, accountID, c.Request.Context())
 	if err != nil {
-		resp.Error(c, http.StatusInternalServerError, err.Error())
+		resp.ErrorWithAppError(c, http.StatusInternalServerError, apperror.InternalError(err))
 		return
 	}
 	recordAuditSuccess(c, "site_channel.key.create", map[string]any{
@@ -158,7 +158,7 @@ func updateSiteSourceKeys(c *gin.Context) {
 	}
 	data, err := op.SiteChannelAccountGet(siteID, accountID, c.Request.Context())
 	if err != nil {
-		resp.Error(c, http.StatusInternalServerError, err.Error())
+		resp.ErrorWithAppError(c, http.StatusInternalServerError, apperror.InternalError(err))
 		return
 	}
 	recordAuditSuccess(c, "site_channel.source_keys.update", map[string]any{
@@ -199,7 +199,7 @@ func updateSiteGroupProjection(c *gin.Context) {
 	}
 	data, err := op.SiteChannelAccountGet(siteID, accountID, c.Request.Context())
 	if err != nil {
-		resp.Error(c, http.StatusInternalServerError, err.Error())
+		resp.ErrorWithAppError(c, http.StatusInternalServerError, apperror.InternalError(err))
 		return
 	}
 	recordAuditSuccess(c, "site_channel.group_projection.update", map[string]any{
@@ -241,7 +241,7 @@ func updateSiteChannelModelRoutes(c *gin.Context) {
 	}
 	data, err := op.SiteChannelAccountGet(siteID, accountID, c.Request.Context())
 	if err != nil {
-		resp.Error(c, http.StatusInternalServerError, err.Error())
+		resp.ErrorWithAppError(c, http.StatusInternalServerError, apperror.InternalError(err))
 		return
 	}
 	recordAuditSuccess(c, "site_channel.model_routes.update", map[string]any{
@@ -282,7 +282,7 @@ func updateSiteChannelModelDisabled(c *gin.Context) {
 	}
 	data, err := op.SiteChannelAccountGet(siteID, accountID, c.Request.Context())
 	if err != nil {
-		resp.Error(c, http.StatusInternalServerError, err.Error())
+		resp.ErrorWithAppError(c, http.StatusInternalServerError, apperror.InternalError(err))
 		return
 	}
 	recordAuditSuccess(c, "site_channel.model_disabled.update", map[string]any{
@@ -319,7 +319,7 @@ func updateSiteChannelModelContext1M(c *gin.Context) {
 	}
 	data, err := op.SiteChannelAccountGet(siteID, accountID, c.Request.Context())
 	if err != nil {
-		resp.Error(c, http.StatusInternalServerError, err.Error())
+		resp.ErrorWithAppError(c, http.StatusInternalServerError, apperror.InternalError(err))
 		return
 	}
 	recordAuditSuccess(c, "site_channel.model_context_1m.update", map[string]any{
@@ -352,7 +352,7 @@ func updateSiteProjectedChannelSettings(c *gin.Context) {
 	}
 	data, err := op.SiteChannelAccountGet(siteID, accountID, c.Request.Context())
 	if err != nil {
-		resp.Error(c, http.StatusInternalServerError, err.Error())
+		resp.ErrorWithAppError(c, http.StatusInternalServerError, apperror.InternalError(err))
 		return
 	}
 	recordAuditSuccess(c, "site_channel.projected_channel_settings.update", map[string]any{
@@ -390,7 +390,7 @@ func addSiteManualModels(c *gin.Context) {
 	}
 	data, err := op.SiteChannelAccountGet(siteID, accountID, c.Request.Context())
 	if err != nil {
-		resp.Error(c, http.StatusInternalServerError, err.Error())
+		resp.ErrorWithAppError(c, http.StatusInternalServerError, apperror.InternalError(err))
 		return
 	}
 	recordAuditSuccess(c, "site_channel.manual_models.add", map[string]any{
@@ -429,7 +429,7 @@ func deleteSiteManualModel(c *gin.Context) {
 	}
 	data, err := op.SiteChannelAccountGet(siteID, accountID, c.Request.Context())
 	if err != nil {
-		resp.Error(c, http.StatusInternalServerError, err.Error())
+		resp.ErrorWithAppError(c, http.StatusInternalServerError, apperror.InternalError(err))
 		return
 	}
 	recordAuditSuccess(c, "site_channel.manual_models.delete", map[string]any{
@@ -460,7 +460,7 @@ func resetSiteChannelModelRoutes(c *gin.Context) {
 	}
 	data, err := op.SiteChannelAccountGet(siteID, accountID, c.Request.Context())
 	if err != nil {
-		resp.Error(c, http.StatusInternalServerError, err.Error())
+		resp.ErrorWithAppError(c, http.StatusInternalServerError, apperror.InternalError(err))
 		return
 	}
 	recordAuditSuccess(c, "site_channel.model_routes.reset", map[string]any{
@@ -499,7 +499,7 @@ func repairSiteChannelAccount(c *gin.Context) {
 			"site_id":    siteID,
 			"account_id": accountID,
 		}, err)
-		resp.Error(c, http.StatusInternalServerError, err.Error())
+		resp.ErrorWithAppError(c, http.StatusInternalServerError, apperror.InternalError(err))
 		return
 	}
 

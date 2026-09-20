@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/U188/octopus/internal/apperror"
 	"github.com/U188/octopus/internal/op"
 	"github.com/U188/octopus/internal/server/middleware"
 	"github.com/U188/octopus/internal/server/resp"
@@ -172,7 +173,7 @@ func listLog(c *gin.Context) {
 			resp.Error(c, http.StatusBadRequest, fe.Message)
 			return
 		}
-		resp.Error(c, http.StatusInternalServerError, err.Error())
+		resp.ErrorWithAppError(c, http.StatusInternalServerError, apperror.InternalError(err))
 		return
 	}
 
@@ -228,7 +229,7 @@ func getLogSiteActionTargets(c *gin.Context) {
 	}
 	data, err := op.RelayLogSiteActionTargets(c.Request.Context(), ids)
 	if err != nil {
-		resp.Error(c, http.StatusInternalServerError, err.Error())
+		resp.ErrorWithAppError(c, http.StatusInternalServerError, apperror.InternalError(err))
 		return
 	}
 	resp.Success(c, data)
@@ -246,7 +247,7 @@ func getLog(c *gin.Context) {
 			resp.NotFound(c)
 			return
 		}
-		resp.Error(c, http.StatusInternalServerError, err.Error())
+		resp.ErrorWithAppError(c, http.StatusInternalServerError, apperror.InternalError(err))
 		return
 	}
 	resp.Success(c, logItem)
@@ -255,7 +256,7 @@ func getLog(c *gin.Context) {
 func clearLog(c *gin.Context) {
 	if err := op.RelayLogClear(c.Request.Context()); err != nil {
 		recordAudit(c, "relay_log.clear", op.AuditStatusFailed, nil, err)
-		resp.Error(c, http.StatusInternalServerError, err.Error())
+		resp.ErrorWithAppError(c, http.StatusInternalServerError, apperror.InternalError(err))
 		return
 	}
 	recordAudit(c, "relay_log.clear", op.AuditStatusSuccess, nil, nil)
@@ -265,7 +266,7 @@ func clearLog(c *gin.Context) {
 func getStreamToken(c *gin.Context) {
 	token, err := op.RelayLogStreamTokenCreate()
 	if err != nil {
-		resp.Error(c, http.StatusInternalServerError, err.Error())
+		resp.ErrorWithAppError(c, http.StatusInternalServerError, apperror.InternalError(err))
 		return
 	}
 	resp.Success(c, gin.H{"token": token})

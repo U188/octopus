@@ -182,45 +182,6 @@ func TestCompleteMaskedTokensFromAccountAPIKeyLeavesReadyTokenUnchanged(t *testi
 	}
 }
 
-func TestAddAccountAPIKeyForMissingGroupsDoesNotFanOutAccountKey(t *testing.T) {
-	tokens := []model.SiteToken{
-		{
-			Name:        "ready",
-			Token:       "ready-chat-key",
-			GroupKey:    "default",
-			GroupName:   "default",
-			Enabled:     true,
-			ValueStatus: model.SiteTokenValueStatusReady,
-			Source:      "sync",
-		},
-		{
-			Name:        "masked",
-			Token:       "sk-****1234",
-			GroupKey:    "vip",
-			GroupName:   "VIP",
-			Enabled:     false,
-			ValueStatus: model.SiteTokenValueStatusMaskedPending,
-			Source:      "sync",
-		},
-	}
-	groups := []model.SiteUserGroup{
-		{GroupKey: "default", Name: "default"},
-		{GroupKey: "vip", Name: "VIP"},
-		{GroupKey: "svip", Name: "SVIP"},
-	}
-
-	completed := addAccountAPIKeyForMissingGroups(tokens, groups, "sk-account")
-
-	if len(completed) != len(tokens) {
-		t.Fatalf("expected account key not to be copied into unrelated groups, got %+v", completed)
-	}
-	for _, token := range completed {
-		if token.Source == siteTokenSourceAccountFallback {
-			t.Fatalf("did not expect account fallback token, got %+v", completed)
-		}
-	}
-}
-
 func TestConstrainTokensToAvailableGroupsDropsTokenOnlyDeletedGroup(t *testing.T) {
 	tokens := []model.SiteToken{
 		{Name: "free", Token: "sk-free", GroupKey: "14", GroupName: "免费分组", Enabled: true},

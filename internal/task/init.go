@@ -23,6 +23,7 @@ const (
 	TaskTelegramOps       = "telegram_ops"
 	TaskWSAffinityCleanup = "ws_affinity_cleanup"
 	TaskProxySubscription = "proxy_subscription_sync"
+	TaskChannelKeySave    = "channel_key_save"
 )
 
 func Init() {
@@ -66,6 +67,10 @@ func Init() {
 	statsSaveIntervalMinutes := getIntSetting(model.SettingKeyStatsSaveInterval, 10)
 	statsSaveInterval := time.Duration(statsSaveIntervalMinutes) * time.Minute
 	Register(TaskStatsSave, statsSaveInterval, false, op.StatsSaveDBTask)
+	// 注册 ChannelKey 落库任务：ChannelKey 用量/成本/状态码是内存优先的 write-behind 缓存，
+	// 仅靠关机钩子 SaveCache 落库在非正常退出时会丢数据。这里对齐 stats 的周期落库策略，
+	// 把崩溃丢失窗口压到分钟级。默认 1 分钟，仅告警不中断。
+	Register(TaskChannelKeySave, time.Minute, false, op.ChannelKeySaveDBTask)
 	// 注册中继日志保存任务
 	Register(TaskRelayLogSave, time.Hour, false, func() {
 		if err := op.RelayLogSaveDBTask(context.Background()); err != nil {

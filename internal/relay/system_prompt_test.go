@@ -245,6 +245,46 @@ func TestReasoningRulesCoverProviderWireFormats(t *testing.T) {
 	}
 }
 
+func TestConversationRulesSeparateUserAssistantAndReasoningScopes(t *testing.T) {
+	body := []byte(`{"messages":[{"role":"user","content":"old"},{"role":"assistant","content":"old","reasoning_content":"old"}]}`)
+
+	assistantOnly, changed, err := rewriteOutboundPayload(body, false, "", "[assistant] old => assistant-new", true)
+	if err != nil || !changed {
+		t.Fatalf("assistant rewrite changed=%t err=%v", changed, err)
+	}
+	var assistantPayload struct {
+		Messages []struct {
+			Role             string `json:"role"`
+			Content          string `json:"content"`
+			ReasoningContent string `json:"reasoning_content"`
+		} `json:"messages"`
+	}
+	if err := json.Unmarshal(assistantOnly, &assistantPayload); err != nil || len(assistantPayload.Messages) != 2 {
+		t.Fatalf("decode assistant-only result: %v body=%s", err, assistantOnly)
+	}
+	if assistantPayload.Messages[0].Content != "old" || assistantPayload.Messages[1].Content != "assistant-new" || assistantPayload.Messages[1].ReasoningContent != "old" {
+		t.Fatalf("assistant-only rule touched wrong field: %+v", assistantPayload.Messages)
+	}
+
+	multi, changed, report, err := rewriteOutboundPayloadWithReport(body, false, "", "[assistant,reasoning] old => new", true)
+	if err != nil || !changed {
+		t.Fatalf("multi-scope rewrite changed=%t err=%v", changed, err)
+	}
+	if err := json.Unmarshal(multi, &assistantPayload); err != nil || assistantPayload.Messages[0].Content != "old" || assistantPayload.Messages[1].Content != "new" || assistantPayload.Messages[1].ReasoningContent != "new" {
+		t.Fatalf("multi-scope rule produced wrong result: err=%v messages=%+v", err, assistantPayload.Messages)
+	}
+	if report.RuleHits != 2 || report.ReplacementHits != 2 {
+		t.Fatalf("unexpected rewrite report: %+v", report)
+	}
+}
+
+func TestLegacyContentRuleStillCoversUserAndAssistant(t *testing.T) {
+	body := []byte(`{"messages":[{"role":"user","content":"old"},{"role":"assistant","content":"old"}]}`)
+	got, changed, err := rewriteOutboundPayload(body, false, "", "[content] old => new", true)
+	if err != nil || !changed || strings.Count(string(got), `"content":"new"`) != 2 {
+		t.Fatalf("legacy content rule must cover user and assistant: changed=%t err=%v body=%s", changed, err, got)
+	}
+}
 func TestReasoningRulesPreserveSignedProviderBlocks(t *testing.T) {
 	for _, body := range []string{
 		`{"messages":[{"role":"assistant","reasoning_content":"old","reasoning_signature":"sig"}]}`,

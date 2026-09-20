@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/U188/octopus/internal/apperror"
 	"github.com/U188/octopus/internal/model"
 	"github.com/U188/octopus/internal/op"
 	"github.com/U188/octopus/internal/server/middleware"
@@ -63,7 +64,7 @@ func init() {
 func getSettingList(c *gin.Context) {
 	settings, err := op.SettingList(c.Request.Context())
 	if err != nil {
-		resp.Error(c, http.StatusInternalServerError, err.Error())
+		resp.ErrorWithAppError(c, http.StatusInternalServerError, apperror.InternalError(err))
 		return
 	}
 	resp.Success(c, settings)
@@ -104,7 +105,7 @@ func setSetting(c *gin.Context) {
 			"key":   setting.Key,
 			"value": redactedSettingValue(setting.Key, setting.Value),
 		}, err)
-		resp.Error(c, http.StatusInternalServerError, err.Error())
+		resp.ErrorWithAppError(c, http.StatusInternalServerError, apperror.InternalError(err))
 		return
 	}
 	switch setting.Key {
@@ -248,7 +249,7 @@ func exportDB(c *gin.Context) {
 			"include_logs":  includeLogs,
 			"include_stats": includeStats,
 		}, err)
-		resp.Error(c, http.StatusInternalServerError, err.Error())
+		resp.ErrorWithAppError(c, http.StatusInternalServerError, apperror.InternalError(err))
 		return
 	}
 

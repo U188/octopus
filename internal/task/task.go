@@ -128,6 +128,28 @@ func runTask(entry *taskEntry) {
 	}
 }
 
+// TryStartExclusive 尝试获取某个已注册任务的单飞守卫；成功则在后台 goroutine 中执行 fn，
+// 并在 fn 结束后释放守卫，返回 true；若已有实例在跑（无论由定时器还是其它手动触发发起），
+// 返回 false 且不执行。用于让手动触发与定时任务共享同一把单飞锁，避免同一任务并发执行。
+func TryStartExclusive(name, trigger string, fn func()) bool {
+	tasksMu.RLock()
+	entry, exists := tasks[name]
+	tasksMu.RUnlock()
+	if !exists {
+		log.Warnf("task %s not found for exclusive run (trigger=%s)", name, trigger)
+		return false
+	}
+	if !entry.running.CompareAndSwap(false, true) {
+		log.Warnf("task %s skipped: previous run still in progress (trigger=%s)", entry.name, trigger)
+		return false
+	}
+	safe.Go("task-exec:"+entry.name+":"+trigger, func() {
+		defer entry.running.Store(false)
+		fn()
+	})
+	return true
+}
+
 func triggerTask(entry *taskEntry, trigger string) {
 	if entry == nil {
 		return

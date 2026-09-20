@@ -1,21 +1,24 @@
 import { useState } from 'react';
 import {
-    Trash2,
-    CheckCircle2,
-    XCircle,
-    FileText,
-    DollarSign,
-    Clock,
-    Activity,
-    TrendingUp,
-    Globe,
-    Key,
-    Wrench,
-    Database,
-    Gauge,
-    type LucideIcon,
+	Trash2,
+	CheckCircle2,
+	XCircle,
+	FileText,
+	DollarSign,
+	Clock,
+	Activity,
+	TrendingUp,
+	Globe,
+	Key,
+	Wrench,
+	Database,
+	Gauge,
+	ShieldOff,
+	ShieldCheck,
+	type LucideIcon,
 } from 'lucide-react';
-import { useUpdateChannel, useDeleteChannel, useClearChannelResponsesToolAutoDenylist, type Channel, type UpdateChannelRequest } from '@/api/endpoints/channel';
+import { useUpdateChannel, useDeleteChannel, useEnableChannel, useClearChannelResponsesToolAutoDenylist, type Channel, type UpdateChannelRequest } from '@/api/endpoints/channel';
+import { ProxySelector } from '@/components/modules/proxy-pool/ProxySelector';
 import {
     MorphingDialogTitle,
     MorphingDialogDescription,
@@ -36,10 +39,11 @@ import { ChannelTestConversationPanel } from './TestConversationPanel';
 
 export function CardContent({ channel, stats }: { channel: Channel; stats: StatsMetricsFormatted }) {
     const { setIsOpen } = useMorphingDialog();
-    const updateChannel = useUpdateChannel();
-    const deleteChannel = useDeleteChannel();
-    const clearResponsesToolAutoDenylist = useClearChannelResponsesToolAutoDenylist();
-    const requestJump = useJumpStore((state) => state.requestJump);
+	const updateChannel = useUpdateChannel();
+	const enableChannel = useEnableChannel();
+	const deleteChannel = useDeleteChannel();
+	const clearResponsesToolAutoDenylist = useClearChannelResponsesToolAutoDenylist();
+	const requestJump = useJumpStore((state) => state.requestJump);
     const [isEditing, setIsEditing] = useState(false);
     const [isConfirmingDelete, setIsConfirmingDelete] = useState(false);
     const [formData, setFormData] = useState<ChannelFormData>({
@@ -203,7 +207,6 @@ export function CardContent({ channel, stats }: { channel: Channel; stats: Stats
 
     const handleManagedSourceJump = (target: 'site' | 'site-channel') => {
         if (!channel.managed_source) return;
-
         setIsOpen(false);
         requestJump(
             target === 'site'
@@ -218,6 +221,13 @@ export function CardContent({ channel, stats }: { channel: Channel; stats: Stats
                     accountId: channel.managed_source.site_account_id,
                 },
         );
+    };
+
+    const handleEnableChange = (enabled: boolean) => {
+        enableChannel.mutate({ id: channel.id, enabled }, {
+            onSuccess: () => toast.success(t(enabled ? 'actions.enabled' : 'actions.blocked')),
+            onError: (error) => toast.error(error.message),
+        });
     };
 
     return (
@@ -278,6 +288,37 @@ export function CardContent({ channel, stats }: { channel: Channel; stats: Stats
                                         ) : null}
                                     </section>
                                 ) : null}
+                                {!channel.managed ? (
+                                    <section className="rounded-2xl border border-border/70 bg-background/70 p-4">
+                                        <div className="flex flex-wrap items-center justify-between gap-3">
+                                            <div className="min-w-0">
+                                                <h3 className="text-sm font-semibold text-card-foreground">{t('proxySettings')}</h3>
+                                                <p className="mt-1 text-xs text-muted-foreground">
+                                                    {tProxy(`mode.${channel.proxy_mode}`)}
+                                                    {channel.proxy_mode === 'pool' && channel.proxy_config_id ? ` · #${channel.proxy_config_id}` : ''}
+                                                </p>
+                                            </div>
+                                            <Button type="button" variant="outline" size="sm" className="rounded-xl" onClick={() => setIsEditing(true)}>
+                                                <Globe className="size-4" />
+                                                {t('actions.configureProxy')}
+                                            </Button>
+                                        </div>
+                                    </section>
+                                ) : null}
+                                <section className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-border/70 bg-background/70 p-4">
+                                    <div className="flex items-center gap-3">
+                                        {channel.enabled ? <ShieldCheck className="size-5 text-emerald-500" /> : <ShieldOff className="size-5 text-destructive" />}
+                                        <div>
+                                            <p className="text-sm font-semibold text-card-foreground">{channel.enabled ? t('actions.enabled') : t('actions.blocked')}</p>
+                                            <p className="text-xs text-muted-foreground">{t('channelAvailabilityHint')}</p>
+                                        </div>
+                                    </div>
+                                    {!channel.managed ? (
+                                        <Button type="button" variant={channel.enabled ? 'outline' : 'default'} size="sm" className="rounded-xl" disabled={enableChannel.isPending} onClick={() => handleEnableChange(!channel.enabled)}>
+                                            {channel.enabled ? t('actions.block') : t('actions.enable')}
+                                        </Button>
+                                    ) : null}
+                                </section>
                                 <Channel24hMetrics channelID={channel.id} enabled={!isEditing} />
                                 <dl className="grid gap-3 grid-cols-1 sm:grid-cols-3">
                                     <div className="rounded-2xl border bg-linear-to-br from-chart-1/10 to-chart-1/5 p-3 sm:p-4">

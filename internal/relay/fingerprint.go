@@ -35,60 +35,86 @@ func sanitizeOutboundPayloadWithRules(body []byte, customRules string) ([]byte, 
 }
 
 func rewriteOutboundPayload(body []byte, sanitizeFingerprints bool, fingerprintRules, conversationRules string, rewriteTopLevelInput bool) ([]byte, bool, error) {
+	out, changed, _, err := rewriteOutboundPayloadWithReport(body, sanitizeFingerprints, fingerprintRules, conversationRules, rewriteTopLevelInput)
+	return out, changed, err
+}
+
+func rewriteOutboundPayloadWithReport(body []byte, sanitizeFingerprints bool, fingerprintRules, conversationRules string, rewriteTopLevelInput bool) ([]byte, bool, rewriteReport, error) {
 	var value any
 	decoder := json.NewDecoder(bytes.NewReader(body))
 	decoder.UseNumber()
 	if err := decoder.Decode(&value); err != nil {
-		return nil, false, err
+		return nil, false, rewriteReport{}, err
 	}
 	var systemRules []customFingerprintRule
 	if sanitizeFingerprints {
 		var err error
 		systemRules, err = parseCustomFingerprintRules(fingerprintRules)
 		if err != nil {
-			return nil, false, err
+			return nil, false, rewriteReport{}, err
 		}
 	}
 	messageRules, err := parseConversationRewriteRules(conversationRules)
 	if err != nil {
-		return nil, false, err
+		return nil, false, rewriteReport{}, err
 	}
-	changed := sanitizeOutboundMessages(value, sanitizeFingerprints, systemRules, messageRules, rewriteTopLevelInput)
+	changed, report := sanitizeOutboundMessages(value, sanitizeFingerprints, systemRules, messageRules, rewriteTopLevelInput)
 	if !changed {
-		return body, false, nil
+		return body, false, report, nil
 	}
 	out, err := json.Marshal(value)
-	return out, true, err
+	return out, true, report, err
 }
 
 type customFingerprintRule struct {
-	scope       string
+	scopes      []string
 	match       string
 	replacement string
+	index       int
 }
 
-func sanitizeOutboundMessages(value any, sanitizeFingerprints bool, systemRules, conversationRules []customFingerprintRule, rewriteTopLevelInput bool) bool {
+type rewriteReport struct {
+	RuleHits        int
+	ReplacementHits int
+	BuiltinHits     int
+}
+
+func (r *rewriteReport) add(other rewriteReport) {
+	r.RuleHits += other.RuleHits
+	r.ReplacementHits += other.ReplacementHits
+	r.BuiltinHits += other.BuiltinHits
+}
+
+func sanitizeOutboundMessages(value any, sanitizeFingerprints bool, systemRules, conversationRules []customFingerprintRule, rewriteTopLevelInput bool) (bool, rewriteReport) {
 	payload, ok := value.(map[string]any)
 	if !ok {
-		return false
+		return false, rewriteReport{}
 	}
 	changed := false
+	var report rewriteReport
 	if sanitizeFingerprints {
 		for _, key := range []string{"system", "instructions", "systemInstruction"} {
 			item, exists := payload[key]
-			if exists && sanitizeOutboundValue(&item, "system", systemRules, true) {
+			if !exists {
+				continue
+			}
+			itemChanged, hits := sanitizeOutboundValue(&item, "system", systemRules, true)
+			if itemChanged {
 				payload[key] = item
 				changed = true
 			}
+			report.add(hits)
 		}
 	}
 	for _, key := range []string{"messages", "input", "contents"} {
 		if text, ok := payload[key].(string); ok && key == "input" && rewriteTopLevelInput {
 			item := any(text)
-			if sanitizeOutboundValue(&item, "content", conversationRules, false) {
+			itemChanged, hits := sanitizeOutboundValue(&item, "user", conversationRules, false)
+			if itemChanged {
 				payload[key] = item
 				changed = true
 			}
+			report.add(hits)
 			continue
 		}
 		messages, _ := payload[key].([]any)
@@ -100,9 +126,11 @@ func sanitizeOutboundMessages(value any, sanitizeFingerprints bool, systemRules,
 			if key == "input" {
 				if blockType, _ := message["type"].(string); blockType == "reasoning" {
 					item := any(message)
-					if sanitizeOutboundValue(&item, "reasoning_content", conversationRules, false) {
+					itemChanged, hits := sanitizeOutboundValue(&item, "reasoning_content", conversationRules, false)
+					if itemChanged {
 						changed = true
 					}
+					report.add(hits)
 					continue
 				}
 			}
@@ -111,8 +139,10 @@ func sanitizeOutboundMessages(value any, sanitizeFingerprints bool, systemRules,
 			switch role {
 			case "system", "developer":
 				scope = "system"
-			case "user", "assistant", "model":
-				scope = "content"
+			case "user":
+				scope = "user"
+			case "assistant", "model":
+				scope = "assistant"
 			}
 			if scope == "" || (scope == "system" && !sanitizeFingerprints) {
 				continue
@@ -129,76 +159,64 @@ func sanitizeOutboundMessages(value any, sanitizeFingerprints bool, systemRules,
 					fieldScope = "reasoning_content"
 				}
 				item, exists := message[field]
+				if !exists {
+					continue
+				}
 				rules := conversationRules
 				applyBuiltins := false
 				if fieldScope == "system" {
 					rules = systemRules
 					applyBuiltins = true
 				}
-				if exists && sanitizeOutboundValue(&item, fieldScope, rules, applyBuiltins) {
+				itemChanged, hits := sanitizeOutboundValue(&item, fieldScope, rules, applyBuiltins)
+				if itemChanged {
 					message[field] = item
 					changed = true
 				}
+				report.add(hits)
 			}
 		}
 	}
-	return changed
+	return changed, report
 }
 
-func sanitizeOutboundValue(value *any, scope string, customRules []customFingerprintRule, applyBuiltins bool) bool {
+func sanitizeOutboundValue(value *any, scope string, customRules []customFingerprintRule, applyBuiltins bool) (bool, rewriteReport) {
+	var report rewriteReport
 	switch v := (*value).(type) {
 	case string:
 		original := v
-		for _, replacement := range customRules {
-			if replacement.scope != scope {
-				continue
+		v, customReport := applyCustomRewriteRules(v, scope, customRules)
+		report.add(customReport)
+		if applyBuiltins {
+			var builtinHits int
+			v, builtinHits = applyBuiltinFingerprintSanitizer(v)
+			report.BuiltinHits += builtinHits
+			// 保留历史行为：System 文本命中自定义规则但未命中内建指纹时，
+			// 原实现仍会对替换后的结果做一次 TrimSpace。
+			if customReport.ReplacementHits > 0 && builtinHits == 0 {
+				v = strings.TrimSpace(v)
 			}
-			if replacement.match == "*" {
-				v = replacement.replacement
-			} else {
-				v = strings.ReplaceAll(v, replacement.match, replacement.replacement)
-			}
 		}
-		if !applyBuiltins {
-			*value = v
-			return original != v
-		}
-		if v == original && !strings.Contains(v, "You are Claude Code") &&
-			!strings.Contains(v, "Main branch (") &&
-			!strings.Contains(v, "You are a coding agent running in the Codex CLI") &&
-			!strings.Contains(v, "https://github.com/anthropics/claude-code/issues") &&
-			!outboundFingerprintCode.MatchString(v) && !outboundFingerprintHeader.MatchString(v) &&
-			!outboundFingerprintKV.MatchString(v) {
-			return false
-		}
-		for _, replacement := range outboundFingerprintReplacements {
-			if replacement[0] == "11128" {
-				v = outboundFingerprintCode.ReplaceAllString(v, replacement[1])
-				continue
-			}
-			v = strings.ReplaceAll(v, replacement[0], replacement[1])
-		}
-		v = outboundFingerprintHeader.ReplaceAllString(v, "")
-		v = outboundFingerprintKV.ReplaceAllString(v, "")
-		v = strings.TrimSpace(v)
 		*value = v
-		return original != v
+		return original != v, report
 	case []any:
 		changed := false
 		for i := range v {
 			item := any(v[i])
-			if sanitizeOutboundValue(&item, scope, customRules, applyBuiltins) {
+			itemChanged, hits := sanitizeOutboundValue(&item, scope, customRules, applyBuiltins)
+			if itemChanged {
 				v[i] = item
 				changed = true
 			}
+			report.add(hits)
 		}
-		return changed
+		return changed, report
 	case map[string]any:
 		if blockType, ok := v["type"].(string); ok {
 			switch blockType {
 			case "thinking":
 				if signature, _ := v["signature"].(string); signature != "" {
-					return false
+					return false, report
 				}
 				return sanitizeOutboundMapField(v, "thinking", "reasoning_content", customRules)
 			case "reasoning":
@@ -207,36 +225,110 @@ func sanitizeOutboundValue(value *any, scope string, customRules []customFingerp
 				return sanitizeOutboundMapField(v, "text", "reasoning_content", customRules)
 			case "text", "input_text", "output_text", "message":
 			default:
-				return false
+				return false, report
 			}
 		}
 		if thought, _ := v["thought"].(bool); thought {
 			if signature, _ := v["thoughtSignature"].(string); signature != "" {
-				return false
+				return false, report
 			}
 			return sanitizeOutboundMapField(v, "text", "reasoning_content", customRules)
 		}
 		changed := false
 		for _, key := range []string{"text", "content", "parts"} {
 			item, exists := v[key]
-			if exists && sanitizeOutboundValue(&item, scope, customRules, applyBuiltins) {
+			if !exists {
+				continue
+			}
+			itemChanged, hits := sanitizeOutboundValue(&item, scope, customRules, applyBuiltins)
+			if itemChanged {
 				v[key] = item
 				changed = true
 			}
+			report.add(hits)
 		}
-		return changed
+		return changed, report
 	default:
-		return false
+		return false, report
 	}
 }
 
-func sanitizeOutboundMapField(value map[string]any, key, scope string, rules []customFingerprintRule) bool {
+func sanitizeOutboundMapField(value map[string]any, key, scope string, rules []customFingerprintRule) (bool, rewriteReport) {
 	item, exists := value[key]
-	if !exists || !sanitizeOutboundValue(&item, scope, rules, false) {
-		return false
+	if !exists {
+		return false, rewriteReport{}
 	}
-	value[key] = item
-	return true
+	changed, report := sanitizeOutboundValue(&item, scope, rules, false)
+	if changed {
+		value[key] = item
+	}
+	return changed, report
+}
+
+func applyCustomRewriteRules(value, scope string, rules []customFingerprintRule) (string, rewriteReport) {
+	var report rewriteReport
+	for _, rule := range rules {
+		if !ruleAppliesToScope(rule, scope) {
+			continue
+		}
+		hits := 0
+		if rule.match == "*" {
+			hits = 1
+			value = rule.replacement
+		} else {
+			hits = strings.Count(value, rule.match)
+			if hits > 0 {
+				value = strings.ReplaceAll(value, rule.match, rule.replacement)
+			}
+		}
+		if hits > 0 {
+			report.RuleHits++
+			report.ReplacementHits += hits
+		}
+	}
+	return value, report
+}
+
+func ruleAppliesToScope(rule customFingerprintRule, scope string) bool {
+	for _, candidate := range rule.scopes {
+		if candidate == scope {
+			return true
+		}
+	}
+	return false
+}
+
+func applyBuiltinFingerprintSanitizer(value string) (string, int) {
+	if !strings.Contains(value, "You are Claude Code") &&
+		!strings.Contains(value, "Main branch (") &&
+		!strings.Contains(value, "You are a coding agent running in the Codex CLI") &&
+		!strings.Contains(value, "https://github.com/anthropics/claude-code/issues") &&
+		!outboundFingerprintCode.MatchString(value) &&
+		!outboundFingerprintHeader.MatchString(value) &&
+		!outboundFingerprintKV.MatchString(value) {
+		return value, 0
+	}
+
+	hits := 0
+	for _, replacement := range outboundFingerprintReplacements {
+		if replacement[0] == "11128" {
+			matches := outboundFingerprintCode.FindAllStringIndex(value, -1)
+			hits += len(matches)
+			value = outboundFingerprintCode.ReplaceAllString(value, replacement[1])
+			continue
+		}
+		count := strings.Count(value, replacement[0])
+		if count > 0 {
+			hits += count
+			value = strings.ReplaceAll(value, replacement[0], replacement[1])
+		}
+	}
+	for _, pattern := range []*regexp.Regexp{outboundFingerprintHeader, outboundFingerprintKV} {
+		matches := pattern.FindAllStringIndex(value, -1)
+		hits += len(matches)
+		value = pattern.ReplaceAllString(value, "")
+	}
+	return strings.TrimSpace(value), hits
 }
 
 func parseCustomFingerprintRules(raw string) ([]customFingerprintRule, error) {
@@ -250,7 +342,7 @@ func parseCustomFingerprintRules(raw string) ([]customFingerprintRule, error) {
 		if err != nil {
 			return nil, err
 		}
-		rules = append(rules, customFingerprintRule{scope: "system", match: match, replacement: replacement})
+		rules = append(rules, customFingerprintRule{scopes: []string{"system"}, match: match, replacement: replacement, index: len(rules)})
 	}
 	return rules, nil
 }
@@ -266,7 +358,7 @@ func parseConversationRewriteRules(raw string) ([]customFingerprintRule, error) 
 		if err != nil {
 			return nil, err
 		}
-		rules = append(rules, customFingerprintRule{scope: scope, match: match, replacement: replacement})
+		rules = append(rules, customFingerprintRule{scopes: dbmodel.ExpandConversationRewriteScopes(scope), match: match, replacement: replacement, index: len(rules)})
 	}
 	return rules, nil
 }

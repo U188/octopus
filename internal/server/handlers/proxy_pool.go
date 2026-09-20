@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/U188/octopus/internal/apperror"
 	"github.com/U188/octopus/internal/model"
 	"github.com/U188/octopus/internal/op"
 	"github.com/U188/octopus/internal/server/middleware"
@@ -41,7 +42,7 @@ func init() {
 func listProxyConfigurations(c *gin.Context) {
 	items, err := op.ProxyConfigurationList(c.Request.Context())
 	if err != nil {
-		resp.Error(c, http.StatusInternalServerError, err.Error())
+		resp.ErrorWithAppError(c, http.StatusInternalServerError, apperror.InternalError(err))
 		return
 	}
 	resp.Success(c, items)
@@ -74,7 +75,7 @@ func listProxySubscriptionNodes(c *gin.Context) {
 	}
 	nodes, err := op.ProxySubscriptionNodes(idNum, c.Request.Context())
 	if err != nil {
-		resp.Error(c, http.StatusInternalServerError, err.Error())
+		resp.ErrorWithAppError(c, http.StatusInternalServerError, apperror.InternalError(err))
 		return
 	}
 	resp.Success(c, nodes)
@@ -285,7 +286,7 @@ func testProxyConfiguration(c *gin.Context) {
 	result, err := op.ProxyConfigurationTest(req, c.Request.Context())
 	if err != nil {
 		recordAuditFailure(c, action, detail, errors.New("proxy connectivity test request failed"))
-		resp.Error(c, http.StatusInternalServerError, err.Error())
+		resp.ErrorWithAppError(c, http.StatusInternalServerError, apperror.InternalError(err))
 		return
 	}
 	detail["status_code"] = result.StatusCode

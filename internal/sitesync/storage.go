@@ -646,7 +646,10 @@ func mergeMaskedIncomingSiteToken(incoming model.SiteToken, existingTokens []mod
 			continue
 		}
 		if model.IsReadySiteToken(existing) && !model.IsMaskedSiteTokenValue(existing.Token) {
-			log.Warnf("site token demoted to masked_pending due to mask mismatch (account=%d, group=%s, token_id=%d)", existing.SiteAccountID, existing.GroupKey, existing.ID)
+			// 掩码 token 匹配失败会把用户既有可用 Key 降级为 masked_pending 并禁用，
+			// 可能因上游掩码格式抖动误伤用户 Key，必须以 error 级别暴露并留全上下文。
+			log.Errorw("sitesync.token.masked_mismatch_demoted",
+				"account", existing.SiteAccountID, "group", existing.GroupKey, "token_id", existing.ID)
 			incoming.ID = existing.ID
 			incoming.Enabled = false
 			incoming.IsDefault = false

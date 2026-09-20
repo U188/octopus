@@ -62,9 +62,14 @@ func TestValidateConversationRewriteRules(t *testing.T) {
 		wantErr bool
 	}{
 		{name: "empty"},
-		{name: "content and reasoning", rules: "[content] old => new\n[reasoning_content] * => weather"},
+		{name: "legacy content and reasoning", rules: "[content] old => new\n[reasoning_content] * => weather"},
+		{name: "user only", rules: "[user] old => new"},
+		{name: "assistant only", rules: "[assistant] old => new"},
+		{name: "reasoning alias", rules: "[reasoning] old => new"},
+		{name: "multiple scopes", rules: "[user,assistant,reasoning] old => new"},
 		{name: "scope required", rules: "old => new", wantErr: true},
 		{name: "system rejected", rules: "[system] old => new", wantErr: true},
+		{name: "unknown scope rejected", rules: "[tool] old => new", wantErr: true},
 		{name: "empty match", rules: "[content] => replacement", wantErr: true},
 		{name: "too many", rules: strings.Repeat("[content] rule\n", ConversationRewriteRulesMaxCount+1), wantErr: true},
 		{name: "too large", rules: strings.Repeat("a", ConversationRewriteRulesMaxBytes+1), wantErr: true},

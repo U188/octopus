@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/U188/octopus/internal/apperror"
 	"github.com/U188/octopus/internal/conf"
 	"github.com/U188/octopus/internal/op"
 	"github.com/U188/octopus/internal/server/middleware"
@@ -45,7 +46,7 @@ func init() {
 func latest(c *gin.Context) {
 	latestInfo, err := update.GetLatestInfo()
 	if err != nil {
-		resp.Error(c, http.StatusInternalServerError, err.Error())
+		resp.ErrorWithAppError(c, http.StatusInternalServerError, apperror.InternalError(err))
 		return
 	}
 	resp.Success(c, *latestInfo)
@@ -96,7 +97,7 @@ func restartFunc(c *gin.Context) {
 			"version": conf.Version,
 			"commit":  conf.Commit,
 		}, err)
-		resp.Error(c, http.StatusInternalServerError, err.Error())
+		resp.ErrorWithAppError(c, http.StatusInternalServerError, apperror.InternalError(err))
 		return
 	}
 	recordAudit(c, "system.restart", op.AuditStatusSuccess, map[string]any{

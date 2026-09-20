@@ -3,12 +3,24 @@ package middleware
 import (
 	"net/url"
 	"strings"
+	"sync/atomic"
 
 	"github.com/U188/octopus/internal/model"
 	"github.com/U188/octopus/internal/op"
+	"github.com/U188/octopus/internal/utils/log"
 	"github.com/gin-contrib/cors"
 	"github.com/gin-gonic/gin"
 )
+
+// corsWildcardWarned 保证「CORS 配成 * 但处于凭据模式」的告警只打一次，避免每个跨域请求刷屏。
+var corsWildcardWarned atomic.Bool
+
+func warnCORSWildcardWithCredentials() {
+	if corsWildcardWarned.CompareAndSwap(false, true) {
+		log.Warnf("CORS allow-origins is configured as \"*\" but credentials mode is enabled; " +
+			"wildcard origin with credentials is refused for security. Configure an explicit origin allowlist.")
+	}
+}
 
 func Cors() gin.HandlerFunc {
 	config := cors.DefaultConfig()
@@ -32,8 +44,12 @@ func Cors() gin.HandlerFunc {
 	config.ExposeHeaders = []string{"Content-Disposition"}
 	// CORS 白名单:
 	// - 为空: 不允许跨域
-	// - "*": 允许所有来源
 	// - 逗号分隔的域名列表: 只允许指定的域名 (如 "https://example.com,https://example2.com")
+	//
+	// 安全约束: 本服务的 CORS 运行在 AllowCredentials=true 下（跨域请求会携带 Cookie/凭据）。
+	// 按 CORS 规范，凭据模式下 Access-Control-Allow-Origin 不允许通配符 "*"（浏览器会拒绝），
+	// 且回显任意 Origin + Allow-Credentials 等于允许任意站点携带用户凭据发起跨域请求，是 CSRF/
+	// 凭据泄漏脚枪。因此这里显式拒绝 "*" 通配，只按精确白名单放行；配成 "*" 时告警并当作未配置处理。
 	config.AllowOriginWithContextFunc = func(c *gin.Context, origin string) bool {
 		if isForwardedSameOriginRequest(c, origin) {
 			return true
@@ -47,7 +63,8 @@ func Cors() gin.HandlerFunc {
 			return false
 		}
 		if allowed == "*" {
-			return true
+			warnCORSWildcardWithCredentials()
+			return false
 		}
 
 		origin = strings.TrimSpace(origin)

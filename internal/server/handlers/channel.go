@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/U188/octopus/internal/apperror"
 	"github.com/U188/octopus/internal/helper"
 	"github.com/U188/octopus/internal/model"
 	"github.com/U188/octopus/internal/op"
@@ -97,7 +98,7 @@ func testChannelConversation(c *gin.Context) {
 func listChannel(c *gin.Context) {
 	channels, err := op.ChannelList(c.Request.Context())
 	if err != nil {
-		resp.Error(c, http.StatusInternalServerError, err.Error())
+		resp.ErrorWithAppError(c, http.StatusInternalServerError, apperror.InternalError(err))
 		return
 	}
 	channelIDs := make([]int, 0, len(channels))
@@ -106,7 +107,7 @@ func listChannel(c *gin.Context) {
 	}
 	bindingMap, err := op.SiteChannelBindingMapByChannelIDs(channelIDs, c.Request.Context())
 	if err != nil {
-		resp.Error(c, http.StatusInternalServerError, err.Error())
+		resp.ErrorWithAppError(c, http.StatusInternalServerError, apperror.InternalError(err))
 		return
 	}
 	for i, channel := range channels {

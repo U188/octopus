@@ -17,6 +17,7 @@ import (
 	"github.com/U188/octopus/internal/server/router"
 	sitesvc "github.com/U188/octopus/internal/site"
 	"github.com/U188/octopus/internal/sitesync"
+	"github.com/U188/octopus/internal/task"
 	"github.com/U188/octopus/internal/utils/log"
 	"github.com/U188/octopus/internal/utils/safe"
 	"github.com/gin-gonic/gin"
@@ -69,7 +70,7 @@ func init() {
 func listSite(c *gin.Context) {
 	sites, err := op.SiteList(c.Request.Context())
 	if err != nil {
-		resp.Error(c, http.StatusInternalServerError, err.Error())
+		resp.ErrorWithAppError(c, http.StatusInternalServerError, apperror.InternalError(err))
 		return
 	}
 	redactSiteListResponse(sites)
@@ -179,7 +180,7 @@ func createSite(c *gin.Context) {
 			"name":     site.Name,
 			"platform": site.Platform,
 		}, err)
-		resp.Error(c, http.StatusInternalServerError, err.Error())
+		resp.ErrorWithAppError(c, http.StatusInternalServerError, apperror.InternalError(err))
 		return
 	}
 	recordAuditSuccess(c, "site.create", map[string]any{
@@ -203,7 +204,7 @@ func updateSite(c *gin.Context) {
 		recordAuditFailure(c, "site.update", map[string]any{
 			"id": req.ID,
 		}, err)
-		resp.Error(c, http.StatusInternalServerError, err.Error())
+		resp.ErrorWithAppError(c, http.StatusInternalServerError, apperror.InternalError(err))
 		return
 	}
 	siteID := site.ID
@@ -238,7 +239,7 @@ func enableSite(c *gin.Context) {
 			"id":      request.ID,
 			"enabled": request.Enabled,
 		}, err)
-		resp.Error(c, http.StatusInternalServerError, err.Error())
+		resp.ErrorWithAppError(c, http.StatusInternalServerError, apperror.InternalError(err))
 		return
 	}
 	siteID := request.ID
@@ -266,7 +267,7 @@ func deleteSite(c *gin.Context) {
 		recordAuditFailure(c, "site.delete", map[string]any{
 			"id": idNum,
 		}, err)
-		resp.Error(c, http.StatusInternalServerError, err.Error())
+		resp.ErrorWithAppError(c, http.StatusInternalServerError, apperror.InternalError(err))
 		return
 	}
 	recordAuditSuccess(c, "site.delete", map[string]any{
@@ -285,7 +286,7 @@ func archiveSite(c *gin.Context) {
 		recordAuditFailure(c, "site.archive", map[string]any{
 			"id": idNum,
 		}, err)
-		resp.Error(c, http.StatusInternalServerError, err.Error())
+		resp.ErrorWithAppError(c, http.StatusInternalServerError, apperror.InternalError(err))
 		return
 	}
 	recordAuditSuccess(c, "site.archive", map[string]any{
@@ -304,7 +305,7 @@ func restoreSite(c *gin.Context) {
 		recordAuditFailure(c, "site.restore", map[string]any{
 			"id": idNum,
 		}, err)
-		resp.Error(c, http.StatusInternalServerError, err.Error())
+		resp.ErrorWithAppError(c, http.StatusInternalServerError, apperror.InternalError(err))
 		return
 	}
 	recordAuditSuccess(c, "site.restore", map[string]any{
@@ -316,7 +317,7 @@ func restoreSite(c *gin.Context) {
 func listArchivedSites(c *gin.Context) {
 	sites, err := sitesvc.ListArchivedSites(c.Request.Context())
 	if err != nil {
-		resp.Error(c, http.StatusInternalServerError, err.Error())
+		resp.ErrorWithAppError(c, http.StatusInternalServerError, apperror.InternalError(err))
 		return
 	}
 	redactSiteListResponse(sites)
@@ -339,13 +340,13 @@ func createSiteAccount(c *gin.Context) {
 			"site_id": account.SiteID,
 			"name":    account.Name,
 		}, err)
-		resp.Error(c, http.StatusInternalServerError, err.Error())
+		resp.ErrorWithAppError(c, http.StatusInternalServerError, apperror.InternalError(err))
 		return
 	}
 	refreshAccountRandomCheckinScheduleBestEffort(c.Request.Context(), account.ID)
 	createdAccount, err := op.SiteAccountGet(account.ID, c.Request.Context())
 	if err != nil {
-		resp.Error(c, http.StatusInternalServerError, err.Error())
+		resp.ErrorWithAppError(c, http.StatusInternalServerError, apperror.InternalError(err))
 		return
 	}
 	if account.Enabled && account.AutoSync {
@@ -381,13 +382,13 @@ func updateSiteAccount(c *gin.Context) {
 		recordAuditFailure(c, "site_account.update", map[string]any{
 			"id": req.ID,
 		}, err)
-		resp.Error(c, http.StatusInternalServerError, err.Error())
+		resp.ErrorWithAppError(c, http.StatusInternalServerError, apperror.InternalError(err))
 		return
 	}
 	refreshAccountRandomCheckinScheduleBestEffort(c.Request.Context(), account.ID)
 	account, err = op.SiteAccountGet(account.ID, c.Request.Context())
 	if err != nil {
-		resp.Error(c, http.StatusInternalServerError, err.Error())
+		resp.ErrorWithAppError(c, http.StatusInternalServerError, apperror.InternalError(err))
 		return
 	}
 	accountID := account.ID
@@ -430,7 +431,7 @@ func enableSiteAccount(c *gin.Context) {
 			"id":      request.ID,
 			"enabled": request.Enabled,
 		}, err)
-		resp.Error(c, http.StatusInternalServerError, err.Error())
+		resp.ErrorWithAppError(c, http.StatusInternalServerError, apperror.InternalError(err))
 		return
 	}
 	refreshAccountRandomCheckinScheduleBestEffort(c.Request.Context(), request.ID)
@@ -459,7 +460,7 @@ func deleteSiteAccount(c *gin.Context) {
 		recordAuditFailure(c, "site_account.delete", map[string]any{
 			"id": idNum,
 		}, err)
-		resp.Error(c, http.StatusInternalServerError, err.Error())
+		resp.ErrorWithAppError(c, http.StatusInternalServerError, apperror.InternalError(err))
 		return
 	}
 	recordAuditSuccess(c, "site_account.delete", map[string]any{
@@ -567,17 +568,27 @@ func streamSiteAccountConversation(c *gin.Context) {
 }
 
 func syncAllSiteAccounts(c *gin.Context) {
-	safe.Go("site-sync-all", func() {
+	// 复用 task 层的单飞守卫：手动全量同步与定时 SiteSyncTask 共享同一把锁，
+	// 避免二者并发对同一账号执行 SyncAccount/persistSyncSnapshot 造成 token 竞态。
+	started := task.TryStartExclusive(task.TaskSiteSync, "manual", func() {
 		sitesvc.SyncAllWithOptions(context.Background(), sitesync.SiteBatchOptions{Trigger: sitesync.SiteBatchTriggerManual})
 	})
+	if !started {
+		resp.ErrorWithAppError(c, http.StatusConflict, apperror.Conflict("site sync already in progress"))
+		return
+	}
 	recordAuditSuccess(c, "site_account.sync_all", nil)
 	resp.Success(c, nil)
 }
 
 func checkinAllSiteAccounts(c *gin.Context) {
-	safe.Go("site-checkin-all", func() {
+	started := task.TryStartExclusive(task.TaskSiteCheckin, "manual", func() {
 		sitesvc.CheckinAllWithOptions(context.Background(), sitesync.SiteBatchOptions{Trigger: sitesync.SiteBatchTriggerManual})
 	})
+	if !started {
+		resp.ErrorWithAppError(c, http.StatusConflict, apperror.Conflict("site checkin already in progress"))
+		return
+	}
 	recordAuditSuccess(c, "site_account.checkin_all", nil)
 	resp.Success(c, nil)
 }
@@ -636,7 +647,7 @@ func batchSite(c *gin.Context) {
 			"action": req.Action,
 			"count":  len(req.IDs),
 		}, err)
-		resp.Error(c, http.StatusInternalServerError, err.Error())
+		resp.ErrorWithAppError(c, http.StatusInternalServerError, apperror.InternalError(err))
 		return
 	}
 	projectSitesAsync(affected)
@@ -694,7 +705,7 @@ func batchEditSite(c *gin.Context) {
 			"upserts_count":     len(req.Upserts),
 			"delete_keys_count": len(req.DeleteKeys),
 		}, err)
-		resp.Error(c, http.StatusInternalServerError, err.Error())
+		resp.ErrorWithAppError(c, http.StatusInternalServerError, apperror.InternalError(err))
 		return
 	}
 	projectSitesAsync(affected)
@@ -718,7 +729,7 @@ func getSiteAvailableModels(c *gin.Context) {
 	}
 	models, err := op.SiteAvailableModels(idNum, c.Request.Context())
 	if err != nil {
-		resp.Error(c, http.StatusInternalServerError, err.Error())
+		resp.ErrorWithAppError(c, http.StatusInternalServerError, apperror.InternalError(err))
 		return
 	}
 	resp.Success(c, gin.H{"site_id": idNum, "models": models})

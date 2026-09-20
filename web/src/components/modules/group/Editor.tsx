@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useMemo, useState, type FormEvent } from 'react';
+import { useCallback, useMemo, useRef, useState, type FormEvent } from 'react';
 import { AlertTriangle, Check, ChevronDownIcon, Plus, Search, Sparkles, Trash2 } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import * as AccordionPrimitive from '@radix-ui/react-accordion';
@@ -18,6 +18,82 @@ import { MemberList } from './ItemList';
 import { matchesGroupName, memberKey, normalizeKey, MODE_LABELS } from './utils';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/animate-ui/components/animate/tooltip';
 import { HelpCircle } from 'lucide-react';
+import { Checkbox } from '@/components/ui/checkbox';
+
+type ConversationScope = 'user' | 'assistant' | 'reasoning';
+
+type ConversationRewriteRule = {
+    id: string;
+    scopes: ConversationScope[];
+    match: string;
+    replacement: string;
+};
+
+type ParsedConversationRules = {
+    rules: ConversationRewriteRule[];
+    unrecognized: Array<{ id: string; value: string }>;
+};
+
+const CONVERSATION_SCOPE_ORDER: ConversationScope[] = ['user', 'assistant', 'reasoning'];
+const MAX_CONVERSATION_RULES = 256;
+const MAX_CONVERSATION_RULE_BYTES = 64000;
+
+function parseConversationRules(value: string): ParsedConversationRules {
+    const parsed: ParsedConversationRules = { rules: [], unrecognized: [] };
+
+    value.split(/\r?\n/).forEach((rawLine, lineIndex) => {
+        const line = rawLine.trim();
+        if (!line) return;
+
+        const scopeEnd = line.indexOf(']');
+        if (!line.startsWith('[') || scopeEnd <= 1) {
+            parsed.unrecognized.push({ id: `legacy-${lineIndex}`, value: rawLine });
+            return;
+        }
+        const separator = line.indexOf('=>', scopeEnd + 1);
+        const ruleText = separator >= 0 ? line.slice(scopeEnd + 1, separator) : line.slice(scopeEnd + 1);
+        const replacement = separator >= 0 ? line.slice(separator + 2).trim() : '';
+
+        const rawScopes = line.slice(1, scopeEnd).split(',').map((scope) => scope.trim());
+        const scopes = new Set<ConversationScope>();
+        let scopesRecognized = true;
+        rawScopes.forEach((scope) => {
+            if (scope === 'content') {
+                scopes.add('user');
+                scopes.add('assistant');
+            } else if (scope === 'reasoning_content') {
+                scopes.add('reasoning');
+            } else if (CONVERSATION_SCOPE_ORDER.includes(scope as ConversationScope)) {
+                scopes.add(scope as ConversationScope);
+            } else {
+                scopesRecognized = false;
+            }
+        });
+
+        const match = ruleText.trim();
+        if (!scopesRecognized || scopes.size === 0 || !match) {
+            parsed.unrecognized.push({ id: `legacy-${lineIndex}`, value: rawLine });
+            return;
+        }
+
+        parsed.rules.push({
+            id: `initial-${lineIndex}`,
+            scopes: CONVERSATION_SCOPE_ORDER.filter((scope) => scopes.has(scope)),
+            match,
+            replacement,
+        });
+    });
+
+    return parsed;
+}
+
+function serializeConversationRules(state: ParsedConversationRules): string {
+    const structured = state.rules.map((rule) => {
+        const scopes = CONVERSATION_SCOPE_ORDER.filter((scope) => rule.scopes.includes(scope));
+        return `[${scopes.join(',')}] ${rule.match.trim()} => ${rule.replacement}`;
+    });
+    return [...structured, ...state.unrecognized.map((line) => line.value)].join('\n');
+}
 
 
 
@@ -286,7 +362,8 @@ export function GroupEditor({
     const [systemPrompt, setSystemPrompt] = useState<string>(initial?.system_prompt ?? '');
     const [systemPromptSanitizeFingerprints, setSystemPromptSanitizeFingerprints] = useState<boolean>(initial?.system_prompt_sanitize_fingerprints ?? false);
     const [systemPromptFingerprintRules, setSystemPromptFingerprintRules] = useState<string>(initial?.system_prompt_fingerprint_rules ?? '');
-    const [conversationRewriteRules, setConversationRewriteRules] = useState<string>(initial?.conversation_rewrite_rules ?? '');
+    const [conversationRuleState, setConversationRuleState] = useState<ParsedConversationRules>(() => parseConversationRules(initial?.conversation_rewrite_rules ?? ''));
+    const nextConversationRuleId = useRef(0);
     const [selectedMembers, setSelectedMembers] = useState<SelectedMember[]>(initial?.members ?? []);
     const [removingIds, setRemovingIds] = useState<Set<string>>(new Set());
 
@@ -372,13 +449,43 @@ export function GroupEditor({
         }
         return ruleText.split('=>', 1)[0].trim().length > 0;
     });
-    const conversationRuleLines = conversationRewriteRules.split('\n').map((line) => line.trim()).filter(Boolean);
-    const conversationRulesBytes = new TextEncoder().encode(conversationRewriteRules).length;
-    const conversationRulesValid = conversationRulesBytes <= 64000 && conversationRuleLines.length <= 256 && conversationRuleLines.every((line) => {
-        const end = line.indexOf(']');
-        if (!line.startsWith('[') || end <= 1 || !['content', 'reasoning_content'].includes(line.slice(1, end).trim())) return false;
-        return line.slice(end + 1).trim().split('=>', 1)[0].trim().length > 0;
-    });
+    const serializedConversationRules = useMemo(
+        () => serializeConversationRules(conversationRuleState),
+        [conversationRuleState]
+    );
+    const conversationRulesBytes = new TextEncoder().encode(serializedConversationRules).length;
+    const conversationRuleCount = conversationRuleState.rules.length + conversationRuleState.unrecognized.length;
+    const conversationRulesComplete = conversationRuleState.rules.every(
+        (rule) => rule.scopes.length > 0 && rule.match.trim().length > 0
+    );
+    const conversationRulesWithinLimits = conversationRuleCount <= MAX_CONVERSATION_RULES
+        && conversationRulesBytes <= MAX_CONVERSATION_RULE_BYTES;
+    const conversationRulesValid = conversationRulesComplete && conversationRulesWithinLimits;
+    const updateConversationRule = (id: string, update: Partial<ConversationRewriteRule>) => {
+        setConversationRuleState((current) => ({
+            ...current,
+            rules: current.rules.map((rule) => rule.id === id ? { ...rule, ...update } : rule),
+        }));
+    };
+    const addConversationRule = () => {
+        const id = `new-${nextConversationRuleId.current++}`;
+        setConversationRuleState((current) => ({
+            ...current,
+            rules: [...current.rules, { id, scopes: ['user'], match: '', replacement: '' }],
+        }));
+    };
+    const removeConversationRule = (id: string) => {
+        setConversationRuleState((current) => ({
+            ...current,
+            rules: current.rules.filter((rule) => rule.id !== id),
+        }));
+    };
+    const removeUnrecognizedRule = (id: string) => {
+        setConversationRuleState((current) => ({
+            ...current,
+            unrecognized: current.unrecognized.filter((line) => line.id !== id),
+        }));
+    };
     const isValid = groupKey.length > 0 && selectedMembers.length > 0 && !regexError && systemPromptValid && (!systemPromptSanitizeFingerprints || fingerprintRulesValid) && conversationRulesValid;
 
     const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
@@ -396,7 +503,7 @@ export function GroupEditor({
             system_prompt: systemPrompt,
             system_prompt_sanitize_fingerprints: systemPromptSanitizeFingerprints,
             system_prompt_fingerprint_rules: systemPromptFingerprintRules,
-            conversation_rewrite_rules: conversationRewriteRules,
+            conversation_rewrite_rules: serializedConversationRules,
             members: selectedMembers,
         });
     };
@@ -404,8 +511,8 @@ export function GroupEditor({
 
     return (
         <form onSubmit={handleSubmit} className="flex flex-col h-full min-h-0">
-            <div className="flex-1 min-h-0 overflow-y-auto px-1 md:overflow-hidden">
-                <FieldGroup className="gap-4 flex flex-col min-h-full md:h-full md:min-h-0">
+            <div className="flex-1 min-h-0 overflow-y-auto px-1">
+                <FieldGroup className="gap-4 flex flex-col min-h-full">
                     <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
                         <Field>
                             <FieldLabel htmlFor="group-name">{nameLabel ?? t('form.name')}</FieldLabel>
@@ -564,99 +671,254 @@ export function GroupEditor({
                         )}
                     </div>
 
-                    <div className="grid grid-cols-1 gap-3 border-t border-border/40 pt-3 md:grid-cols-[18rem_1fr]">
-                        <Field>
-                            <FieldLabel>{t('form.systemPromptMode')}</FieldLabel>
-                            <div className="grid grid-cols-2 gap-1 sm:grid-cols-4 md:grid-cols-2">
-                                {Object.values(SystemPromptMode).map((value) => (
-                                    <button
-                                        key={value}
-                                        type="button"
-                                        onClick={() => setSystemPromptMode(value)}
-                                        className={cn(
-                                            'min-h-8 px-2 py-1 text-xs rounded-lg transition-colors',
-                                            systemPromptMode === value ? 'bg-primary text-primary-foreground' : 'bg-muted hover:bg-muted/80'
-                                        )}
-                                    >
-                                        {t(`form.systemPromptModes.${value}`)}
-                                    </button>
-                                ))}
-                            </div>
-                            {systemPromptMode === SystemPromptMode.Override && (
-                                <p className="flex items-start gap-1.5 text-xs text-destructive">
-                                    <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
-                                    <span>{t('form.systemPromptOverrideWarning')}</span>
+                    <div className="grid grid-cols-1 gap-4 border-t border-border/40 pt-4 xl:grid-cols-2">
+                        <section className="min-w-0 rounded-xl border border-border/60 bg-card p-4 shadow-xs" aria-labelledby="system-prompt-heading">
+                            <div className="mb-4">
+                                <h3 id="system-prompt-heading" className="text-sm font-semibold text-foreground">
+                                    {t('form.systemPromptManagement')}
+                                </h3>
+                                <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+                                    {t('form.systemPromptManagementDescription')}
                                 </p>
-                            )}
-                        </Field>
-                        <Field>
-                            <details className="group/prompt">
-                                <summary className="flex min-h-8 cursor-pointer list-none items-center gap-2 rounded-lg bg-muted px-3 py-1.5 text-sm font-medium outline-none transition-colors hover:bg-muted/80 focus-visible:ring-3 focus-visible:ring-ring/50 [&::-webkit-details-marker]:hidden">
-                                    <span className="min-w-0 flex-1 truncate">{t('form.systemPrompt')}</span>
-                                    <span className="shrink-0 text-xs font-normal text-muted-foreground">{systemPromptBytes}/64000 B</span>
-                                    <ChevronDownIcon className="size-4 shrink-0 text-muted-foreground transition-transform group-open/prompt:rotate-180" />
-                                </summary>
-                                <textarea
-                                    id="group-system-prompt"
-                                    aria-label={t('form.systemPrompt')}
-                                    value={systemPrompt}
-                                    onChange={(event) => setSystemPrompt(event.target.value)}
-                                    disabled={systemPromptMode === SystemPromptMode.Off}
-                                    placeholder={t('form.systemPromptPlaceholder')}
-                                    className="mt-2 min-h-20 w-full resize-y rounded-lg border border-input bg-transparent px-3 py-2 text-sm outline-none transition-[color,box-shadow] placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50"
-                                />
-                            </details>
-                            {!systemPromptValid && (
-                                <p className="text-xs text-destructive">{t('form.systemPromptRequired')}</p>
-                            )}
-                            <label className="mt-2 flex items-center gap-2 text-xs text-muted-foreground">
-                                <input type="checkbox" checked={systemPromptSanitizeFingerprints} onChange={(event) => setSystemPromptSanitizeFingerprints(event.target.checked)} />
-                                {t('form.systemPromptSanitizeFingerprints')}
-                            </label>
-                            {systemPromptSanitizeFingerprints ? (
-                                <details className="group/fingerprint mt-2">
-                                    <summary className="flex min-h-8 cursor-pointer list-none items-center gap-2 rounded-lg bg-muted px-3 py-1.5 text-xs font-medium outline-none transition-colors hover:bg-muted/80 focus-visible:ring-3 focus-visible:ring-ring/50 [&::-webkit-details-marker]:hidden">
-                                        <span className="min-w-0 flex-1 truncate">{t('form.systemPromptFingerprintRules')}</span>
-                                        <span className="shrink-0 font-normal text-muted-foreground">{fingerprintRuleLines.length}/256 · {fingerprintRulesBytes}/64000 B</span>
-                                        <ChevronDownIcon className="size-4 shrink-0 text-muted-foreground transition-transform group-open/fingerprint:rotate-180" />
-                                    </summary>
+                            </div>
+
+                            <div className="grid gap-4 sm:grid-cols-[11rem_minmax(0,1fr)]">
+                                <Field>
+                                    <FieldLabel>{t('form.systemPromptMode')}</FieldLabel>
+                                    <div className="grid grid-cols-2 gap-1">
+                                        {Object.values(SystemPromptMode).map((value) => (
+                                            <button
+                                                key={value}
+                                                type="button"
+                                                onClick={() => setSystemPromptMode(value)}
+                                                aria-pressed={systemPromptMode === value}
+                                                className={cn(
+                                                    'min-h-9 rounded-lg px-2 py-1 text-xs font-medium outline-none transition-colors focus-visible:ring-3 focus-visible:ring-ring/50',
+                                                    systemPromptMode === value ? 'bg-primary text-primary-foreground' : 'bg-muted text-muted-foreground hover:bg-muted/80 hover:text-foreground'
+                                                )}
+                                            >
+                                                {t(`form.systemPromptModes.${value}`)}
+                                            </button>
+                                        ))}
+                                    </div>
+                                    {systemPromptMode === SystemPromptMode.Override && (
+                                        <p className="flex items-start gap-1.5 rounded-lg bg-destructive/10 p-2 text-xs leading-relaxed text-destructive">
+                                            <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
+                                            <span>{t('form.systemPromptOverrideWarning')}</span>
+                                        </p>
+                                    )}
+                                </Field>
+
+                                <Field>
+                                    <div className="flex items-center justify-between gap-2">
+                                        <FieldLabel htmlFor="group-system-prompt">{t('form.systemPrompt')}</FieldLabel>
+                                        <span className="shrink-0 text-[11px] text-muted-foreground">{systemPromptBytes}/64000 B</span>
+                                    </div>
                                     <textarea
-                                        id="group-system-prompt-fingerprint-rules"
-                                        aria-label={t('form.systemPromptFingerprintRules')}
-                                        value={systemPromptFingerprintRules}
-                                        onChange={(event) => setSystemPromptFingerprintRules(event.target.value)}
-                                        placeholder={t('form.systemPromptFingerprintRulesPlaceholder')}
-                                        className="mt-2 min-h-20 w-full resize-y rounded-lg border border-input bg-transparent px-3 py-2 font-mono text-xs outline-none transition-[color,box-shadow] placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
+                                        id="group-system-prompt"
+                                        value={systemPrompt}
+                                        onChange={(event) => setSystemPrompt(event.target.value)}
+                                        disabled={systemPromptMode === SystemPromptMode.Off}
+                                        placeholder={t('form.systemPromptPlaceholder')}
+                                        className="min-h-24 w-full resize-y rounded-lg border border-input bg-transparent px-3 py-2 text-sm outline-none transition-[color,box-shadow,border-color] placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:bg-muted/50 disabled:opacity-60"
                                     />
-                                </details>
+                                    {!systemPromptValid && (
+                                        <p className="text-xs text-destructive">{t('form.systemPromptRequired')}</p>
+                                    )}
+                                </Field>
+                            </div>
+
+                            <div className="mt-4 border-t border-border/50 pt-3">
+                                <label className="flex cursor-pointer items-center gap-2 text-xs text-muted-foreground">
+                                    <Checkbox
+                                        checked={systemPromptSanitizeFingerprints}
+                                        onCheckedChange={setSystemPromptSanitizeFingerprints}
+                                    />
+                                    {t('form.systemPromptSanitizeFingerprints')}
+                                </label>
+                                {systemPromptSanitizeFingerprints ? (
+                                    <details className="group/fingerprint mt-3">
+                                        <summary className="flex min-h-9 cursor-pointer list-none items-center gap-2 rounded-lg bg-muted px-3 py-2 text-xs font-medium outline-none transition-colors hover:bg-muted/80 focus-visible:ring-3 focus-visible:ring-ring/50 [&::-webkit-details-marker]:hidden">
+                                            <span className="min-w-0 flex-1 truncate">{t('form.systemPromptFingerprintRules')}</span>
+                                            <span className="shrink-0 font-normal text-muted-foreground">{fingerprintRuleLines.length}/256 · {fingerprintRulesBytes}/64000 B</span>
+                                            <ChevronDownIcon className="size-4 shrink-0 text-muted-foreground transition-transform duration-200 group-open/fingerprint:rotate-180 motion-reduce:transition-none" />
+                                        </summary>
+                                        <textarea
+                                            id="group-system-prompt-fingerprint-rules"
+                                            aria-label={t('form.systemPromptFingerprintRules')}
+                                            value={systemPromptFingerprintRules}
+                                            onChange={(event) => setSystemPromptFingerprintRules(event.target.value)}
+                                            placeholder={t('form.systemPromptFingerprintRulesPlaceholder')}
+                                            className="mt-2 min-h-20 w-full resize-y rounded-lg border border-input bg-transparent px-3 py-2 font-mono text-xs outline-none transition-[color,box-shadow,border-color] placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
+                                        />
+                                    </details>
+                                ) : null}
+                                {systemPromptSanitizeFingerprints && !fingerprintRulesValid ? (
+                                    <p className="mt-2 text-xs text-destructive">{t('form.systemPromptFingerprintRulesInvalid')}</p>
+                                ) : null}
+                            </div>
+                        </section>
+
+                        <section className="min-w-0 rounded-xl border border-border/60 bg-card p-4 shadow-xs" aria-labelledby="conversation-rules-heading">
+                            <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                                <div className="min-w-0">
+                                    <h3 id="conversation-rules-heading" className="text-sm font-semibold text-foreground">
+                                        {t('form.conversationRewriteRules')}
+                                    </h3>
+                                    <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+                                        {t('form.conversationRewriteRulesDescription')}
+                                    </p>
+                                </div>
+                                <span className={cn(
+                                    'shrink-0 rounded-full bg-muted px-2.5 py-1 text-xs font-medium text-muted-foreground',
+                                    !conversationRulesWithinLimits && 'bg-destructive/10 text-destructive'
+                                )}>
+                                    {t('form.conversationRewriteRuleCount', { count: conversationRuleCount })}
+                                </span>
+                            </div>
+
+                            <div className="mt-4 max-h-96 space-y-3 overflow-y-auto pr-1">
+                                {conversationRuleState.rules.length === 0 ? (
+                                    <div className="rounded-lg border border-dashed border-border bg-muted/30 px-4 py-6 text-center text-xs text-muted-foreground">
+                                        {t('form.conversationRewriteRulesEmpty')}
+                                    </div>
+                                ) : conversationRuleState.rules.map((rule, index) => {
+                                    const matchInvalid = rule.match.trim().length === 0;
+                                    const scopeInvalid = rule.scopes.length === 0;
+                                    return (
+                                        <div
+                                            key={rule.id}
+                                            className="animate-in fade-in slide-in-from-top-1 rounded-lg border border-border/60 bg-muted/20 p-3 duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:animate-none"
+                                            style={{ animationDelay: `${Math.min(index, 6) * 25}ms` }}
+                                        >
+                                            <div className="grid grid-cols-1 gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] sm:items-end">
+                                                <Field>
+                                                    <FieldLabel htmlFor={`${rule.id}-match`}>{t('form.conversationRewriteMatch')}</FieldLabel>
+                                                    <Input
+                                                        id={`${rule.id}-match`}
+                                                        value={rule.match}
+                                                        onChange={(event) => updateConversationRule(rule.id, { match: event.target.value })}
+                                                        placeholder={t('form.conversationRewriteMatchPlaceholder')}
+                                                        aria-invalid={matchInvalid}
+                                                        className="rounded-lg"
+                                                    />
+                                                </Field>
+                                                <Field>
+                                                    <FieldLabel htmlFor={`${rule.id}-replacement`}>{t('form.conversationRewriteReplacement')}</FieldLabel>
+                                                    <Input
+                                                        id={`${rule.id}-replacement`}
+                                                        value={rule.replacement}
+                                                        onChange={(event) => updateConversationRule(rule.id, { replacement: event.target.value })}
+                                                        placeholder={t('form.conversationRewriteReplacementPlaceholder')}
+                                                        className="rounded-lg"
+                                                    />
+                                                </Field>
+                                                <Button
+                                                    type="button"
+                                                    variant="ghost"
+                                                    size="icon"
+                                                    onClick={() => removeConversationRule(rule.id)}
+                                                    aria-label={t('form.conversationRewriteRemove')}
+                                                    title={t('form.conversationRewriteRemove')}
+                                                    className="text-muted-foreground hover:text-destructive"
+                                                >
+                                                    <Trash2 className="size-4" />
+                                                </Button>
+                                            </div>
+
+                                            <fieldset className="mt-3">
+                                                <legend className="text-xs font-medium text-foreground">{t('form.conversationRewriteScopes')}</legend>
+                                                <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-3">
+                                                    {CONVERSATION_SCOPE_ORDER.map((scope) => {
+                                                        const checked = rule.scopes.includes(scope);
+                                                        return (
+                                                            <label
+                                                                key={scope}
+                                                                className={cn(
+                                                                    'flex cursor-pointer items-start gap-2 rounded-lg border px-2.5 py-2 transition-colors',
+                                                                    checked ? 'border-primary/40 bg-primary/5' : 'border-border/60 bg-background hover:bg-muted/50'
+                                                                )}
+                                                            >
+                                                                <Checkbox
+                                                                    checked={checked}
+                                                                    onCheckedChange={(nextChecked) => updateConversationRule(rule.id, {
+                                                                        scopes: nextChecked
+                                                                            ? CONVERSATION_SCOPE_ORDER.filter((value) => value === scope || rule.scopes.includes(value))
+                                                                            : rule.scopes.filter((value) => value !== scope),
+                                                                    })}
+                                                                    aria-invalid={scopeInvalid}
+                                                                    className="mt-0.5"
+                                                                />
+                                                                <span className="min-w-0">
+                                                                    <span className="block text-xs font-medium text-foreground">{t(`form.conversationRewriteScope.${scope}`)}</span>
+                                                                    <span className="mt-0.5 block text-[11px] leading-snug text-muted-foreground">{t(`form.conversationRewriteScopeDescription.${scope}`)}</span>
+                                                                </span>
+                                                            </label>
+                                                        );
+                                                    })}
+                                                </div>
+                                            </fieldset>
+
+                                            {(matchInvalid || scopeInvalid) && (
+                                                <p className="mt-2 text-xs text-destructive">{t('form.conversationRewriteRuleIncomplete')}</p>
+                                            )}
+                                        </div>
+                                    );
+                                })}
+                            </div>
+
+                            <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                onClick={addConversationRule}
+                                disabled={conversationRuleCount >= MAX_CONVERSATION_RULES}
+                                className="mt-3 w-full rounded-lg border-dashed"
+                            >
+                                <Plus className="size-4" />
+                                {t('form.conversationRewriteAdd')}
+                            </Button>
+
+                            {conversationRuleState.unrecognized.length > 0 && (
+                                <div className="mt-4 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-amber-900 dark:text-amber-200">
+                                    <div className="flex items-start gap-2">
+                                        <AlertTriangle className="mt-0.5 size-4 shrink-0" />
+                                        <div className="min-w-0">
+                                            <p className="text-xs font-semibold">{t('form.conversationRewriteLegacyTitle')}</p>
+                                            <p className="mt-0.5 text-[11px] leading-relaxed opacity-80">{t('form.conversationRewriteLegacyDescription')}</p>
+                                        </div>
+                                    </div>
+                                    <ul className="mt-2 space-y-1.5">
+                                        {conversationRuleState.unrecognized.map((line) => (
+                                            <li key={line.id} className="flex min-w-0 items-center gap-2 rounded-md bg-background/70 px-2 py-1.5">
+                                                <code className="min-w-0 flex-1 whitespace-pre-wrap break-all text-[11px] text-foreground">{line.value}</code>
+                                                <Button
+                                                    type="button"
+                                                    variant="ghost"
+                                                    size="icon-sm"
+                                                    onClick={() => removeUnrecognizedRule(line.id)}
+                                                    aria-label={t('form.conversationRewriteLegacyRemove')}
+                                                    title={t('form.conversationRewriteLegacyRemove')}
+                                                    className="text-muted-foreground hover:text-destructive"
+                                                >
+                                                    <Trash2 className="size-3.5" />
+                                                </Button>
+                                            </li>
+                                        ))}
+                                    </ul>
+                                </div>
+                            )}
+
+                            {!conversationRulesWithinLimits ? (
+                                <p className="mt-3 flex items-start gap-1.5 text-xs text-destructive">
+                                    <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
+                                    {t('form.conversationRewriteRulesLimitError')}
+                                </p>
                             ) : null}
-                            {systemPromptSanitizeFingerprints && !fingerprintRulesValid ? (
-                                <p className="text-xs text-destructive">{t('form.systemPromptFingerprintRulesInvalid')}</p>
-                            ) : null}
-                        </Field>
-                        <Field>
-                            <details className="group/conversation mt-2">
-                                <summary className="flex min-h-8 cursor-pointer list-none items-center gap-2 rounded-lg bg-muted px-3 py-1.5 text-xs font-medium outline-none transition-colors hover:bg-muted/80 focus-visible:ring-3 focus-visible:ring-ring/50 [&::-webkit-details-marker]:hidden">
-                                    <span className="min-w-0 flex-1 truncate">{t('form.conversationRewriteRules')}</span>
-                                    <span className="shrink-0 font-normal text-muted-foreground">{conversationRuleLines.length}/256 · {conversationRulesBytes}/64000 B</span>
-                                    <ChevronDownIcon className="size-4 shrink-0 text-muted-foreground transition-transform group-open/conversation:rotate-180" />
-                                </summary>
-                                <textarea
-                                    id="group-conversation-rewrite-rules"
-                                    aria-label={t('form.conversationRewriteRules')}
-                                    value={conversationRewriteRules}
-                                    onChange={(event) => setConversationRewriteRules(event.target.value)}
-                                    placeholder={t('form.conversationRewriteRulesPlaceholder')}
-                                    className="mt-2 min-h-20 w-full resize-y rounded-lg border border-input bg-transparent px-3 py-2 font-mono text-xs outline-none transition-[color,box-shadow] placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
-                                />
-                            </details>
-                            {!conversationRulesValid ? (
-                                <p className="text-xs text-destructive">{t('form.conversationRewriteRulesInvalid')}</p>
-                            ) : null}
-                        </Field>
+                        </section>
                     </div>
 
-                    <div className="md:flex-1 md:min-h-0">
+                    <div className="min-h-[32rem] md:flex-1 md:min-h-[32rem]">
                         <div className="grid grid-cols-1 gap-4 md:h-full md:min-h-0 md:grid-cols-2">
                             <ModelPickerSection
                                 modelChannels={modelChannels}
