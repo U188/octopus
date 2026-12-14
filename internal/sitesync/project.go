@@ -578,6 +578,11 @@ func syncProjectedModelPrices(ctx context.Context, modelsByGroup map[string][]mo
 }
 
 func platformOutboundType(site *model.Site) outbound.OutboundType {
+	// Codex mode requires the Responses endpoint regardless of the site's
+	// platform default or whether Claude mode is also enabled.
+	if site.CodexMode {
+		return outbound.OutboundTypeOpenAIResponse
+	}
 	if site.Platform == model.SitePlatformClaude {
 		return outbound.OutboundTypeAnthropic
 	}
@@ -599,6 +604,9 @@ func platformOutboundType(site *model.Site) outbound.OutboundType {
 func shouldSplitByOutboundType(site *model.Site) bool {
 	if site != nil && len(site.RouteBaseURLs) > 0 {
 		return true
+	}
+	if site != nil && site.CodexMode {
+		return false
 	}
 	return model.ShouldSplitSiteChannelRoutes(site.Platform)
 }
@@ -819,6 +827,9 @@ func shouldSplitForAccount(account *model.SiteAccount, site *model.Site) bool {
 	// 优先级 1: 站点配置了协议路径覆盖，强制拆分
 	if len(site.RouteBaseURLs) > 0 {
 		return true
+	}
+	if site.CodexMode {
+		return false
 	}
 
 	// 优先级 2: 平台默认策略

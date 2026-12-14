@@ -618,6 +618,13 @@ func resolveProxyTestURLs(req model.ProxyTestRequest, ctx context.Context) ([]st
 
 func ProxyConfigurationTest(req model.ProxyTestRequest, ctx context.Context) (model.ProxyTestResult, error) {
 	targetURL := strings.TrimSpace(req.URL)
+	if targetURL == "" && req.ProxyConfigID != nil && *req.ProxyConfigID > 0 {
+		config, err := ProxyConfigurationGet(*req.ProxyConfigID, ctx)
+		if err != nil {
+			return model.ProxyTestResult{HealthStatus: model.ProxyTestHealthFailed, Message: "proxy configuration not found"}, nil
+		}
+		targetURL = strings.TrimSpace(config.HealthCheckURL)
+	}
 	if targetURL == "" {
 		targetURL = defaultProxyTestURL
 	}
